@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\ApiKey;
+use App\Models\Tenant;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -11,16 +12,21 @@ class AuthenticateApiKey
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $bearerToken = $request->bearerToken();
+        $token = $request->bearerToken()
+            ?: $request->header('X-API-Key')
+            ?: $request->header('X-Webhook-Key')
+            ?: $request->input('api_key');
 
-        if (!$bearerToken) {
+        if (!is_string($token) || trim($token) === '') {
             return response()->json([
                 'success' => false,
-                'message' => 'API key is required. Please provide Authorization: Bearer <api_key> header.',
+                'message' => 'مفتاح الربط (API Key) مطلوب. أرسله في الترويسة Authorization: Bearer <api_key> أو X-API-Key.',
             ], 401);
         }
 
-        $apiKey = ApiKey::where('key', $bearerToken)
+        $token = trim($token);
+
+        $apiKey = ApiKey::where('key', $token)
             ->whereNull('revoked_at')
             ->with('tenant')
             ->first();
@@ -28,15 +34,30 @@ class AuthenticateApiKey
         if (!$apiKey) {
             return response()->json([
                 'success' => false,
-                'message' => 'Invalid or revoked API key.',
+                'message' => 'مفتاح الربط (API Key) غير صحيح أو تم إلغاؤه.',
             ], 401);
+        }
+
+        $tenant = $apiKey->tenant;
+        if (!$tenant || !$tenant->is_active) {
+            return response()->json([
+                'success' => false,
+                'message' => 'المتجر المرتبط بهذا المفتاح غير موجود أو غير مفعل حالياً.',
+            ], 403);
         }
 
         // تحديث وقت آخر استخدام
         $apiKey->update(['last_used_at' => now()]);
 
-        // إرفاق الـ tenant بالـ request
-        $request->attributes->set('tenant', $apiKey->tenant);
+        // ربط المتجر بالكونتينر والكونفيج لضمان عمل TenantScope و BelongsToTenant و Setting::get بدقة
+        app()->instance(Tenant::class, $tenant);
+        config([
+            'app.tenant'     => $tenant,
+            'tenant.id'      => $tenant->id,
+            'tenant.current' => $tenant,
+        ]);
+
+        $request->attributes->set('tenant', $tenant);
         $request->attributes->set('api_key', $apiKey);
 
         return $next($request);

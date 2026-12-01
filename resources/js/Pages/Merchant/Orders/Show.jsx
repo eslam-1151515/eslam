@@ -84,6 +84,15 @@ export default function OrderShow({ order, productsList = [], governoratesList =
         const prod = productsList.find(p => String(p.id) === String(productId));
         if (!prod) return;
 
+        const defaultOptions = {};
+        if (Array.isArray(prod.custom_variants)) {
+            prod.custom_variants.forEach((cv) => {
+                if (cv?.name && Array.isArray(cv?.values) && cv.values.length > 0) {
+                    defaultOptions[cv.name] = cv.values[0];
+                }
+            });
+        }
+
         setEditForm(prev => ({
             ...prev,
             items: [
@@ -95,11 +104,22 @@ export default function OrderShow({ order, productsList = [], governoratesList =
                     quantity: 1,
                     selectedColor: prod.colors?.[0] || '',
                     selectedSize: prod.sizes?.[0] || '',
+                    options: Object.keys(defaultOptions).length > 0 ? defaultOptions : null,
                     image_url: prod.image_url || '',
                 }
             ]
         }));
         setSelectedNewProduct('');
+    };
+
+    const handleItemOptionChange = (index, optKey, optVal) => {
+        setEditForm(prev => {
+            const nextItems = [...prev.items];
+            const currentOpts = { ...(nextItems[index].options || {}) };
+            currentOpts[optKey] = optVal;
+            nextItems[index] = { ...nextItems[index], options: currentOpts };
+            return { ...prev, items: nextItems };
+        });
     };
 
     const calculatedSubtotal = editForm.items.reduce((sum, it) => sum + (Number(it.price) * Number(it.quantity)), 0);
@@ -497,36 +517,52 @@ ${totalsBlock}${shippingBlock}`;
                             <div className="divide-y divide-gray-100">
                                 {order.items.map((item, idx) => (
                                     <div key={idx} className="py-4 flex gap-4 first:pt-0 last:pb-0">
-                                        <a
-                                            href={`/shop/product.html?id=${item.id}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 flex-shrink-0 hover:opacity-80 transition-opacity"
-                                        >
-                                            {item.image_url ? (
-                                                <img
-                                                    src={item.image_url}
-                                                    alt={item.name}
-                                                    className="w-full h-full object-cover"
-                                                    onError={(e) => {
-                                                        e.currentTarget.onerror = null;
-                                                        e.currentTarget.src = 'https://dummyimage.com/150x150/f3f4f6/9ca3af&text=صورة+المنتج';
-                                                    }}
-                                                />
-                                            ) : (
-                                                <div className="w-full h-full flex items-center justify-center text-xs text-gray-400 font-bold bg-gray-100">صورة</div>
-                                            )}
-                                        </a>
-
-                                        <div className="flex-1 min-w-0">
+                                        {item.id ? (
                                             <a
                                                 href={`/shop/product.html?id=${item.id}`}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="font-semibold text-gray-900 text-sm hover:text-orange-600 transition-colors block"
+                                                className="w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 flex-shrink-0 hover:opacity-80 transition-opacity"
                                             >
-                                                {item.name}
+                                                {item.image_url ? (
+                                                    <img
+                                                        src={item.image_url}
+                                                        alt={item.name}
+                                                        className="w-full h-full object-cover"
+                                                        onError={(e) => {
+                                                            e.currentTarget.onerror = null;
+                                                            e.currentTarget.src = 'https://dummyimage.com/150x150/f3f4f6/9ca3af&text=صورة+المنتج';
+                                                        }}
+                                                    />
+                                                ) : (
+                                                    <div className="w-full h-full flex items-center justify-center text-xs text-gray-400 font-bold bg-gray-100">صورة</div>
+                                                )}
                                             </a>
+                                        ) : (
+                                            <div className="w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 flex-shrink-0 flex items-center justify-center text-xs text-gray-400 font-bold">
+                                                {item.image_url ? (
+                                                    <img
+                                                        src={item.image_url}
+                                                        alt={item.name}
+                                                        className="w-full h-full object-cover"
+                                                    />
+                                                ) : 'منتج'}
+                                            </div>
+                                        )}
+
+                                        <div className="flex-1 min-w-0">
+                                            {item.id ? (
+                                                <a
+                                                    href={`/shop/product.html?id=${item.id}`}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="font-semibold text-gray-900 text-sm hover:text-orange-600 transition-colors block"
+                                                >
+                                                    {item.name}
+                                                </a>
+                                            ) : (
+                                                <span className="font-semibold text-gray-900 text-sm block">{item.name}</span>
+                                            )}
                                             <div className="flex flex-wrap gap-2 mt-1">
                                                 {item.selectedSize && (
                                                     <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-gray-100 text-gray-700">
@@ -1363,6 +1399,24 @@ ${totalsBlock}${shippingBlock}`;
                                                         />
                                                     </div>
                                                 </div>
+
+                                                {item.options && typeof item.options === 'object' && Object.keys(item.options).length > 0 && (
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                                                        {Object.entries(item.options).map(([optKey, optVal]) => (
+                                                            <div key={optKey}>
+                                                                <label className="block text-[11px] font-semibold text-purple-700 mb-0.5">
+                                                                    {optKey} (متغير مخصص)
+                                                                </label>
+                                                                <input
+                                                                    type="text"
+                                                                    value={optVal || ''}
+                                                                    onChange={(e) => handleItemOptionChange(idx, optKey, e.target.value)}
+                                                                    className="w-full px-2.5 py-1.5 border border-purple-200 bg-purple-50/40 rounded-lg text-xs"
+                                                                />
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
 
                                                 <div className="flex justify-end items-center gap-1.5 text-xs text-gray-500 pt-1 border-t border-gray-200/60">
                                                     <span>إجمالي البند:</span>

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Category;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Validation\Rule;
 
 class CategoryController extends Controller
 {
@@ -49,7 +50,7 @@ class CategoryController extends Controller
             'name_ar' => 'nullable|string|max:255',
             'name_en' => 'nullable|string|max:255',
             'description' => 'nullable|string',
-            'parent_id' => 'nullable|exists:categories,id',
+            'parent_id' => ['nullable', Rule::exists('categories', 'id')->where('tenant_id', $tenant->id)],
         ]);
 
         $validated['tenant_id'] = $tenant->id;
@@ -68,7 +69,7 @@ class CategoryController extends Controller
             'name_ar' => 'nullable|string|max:255',
             'name_en' => 'nullable|string|max:255',
             'description' => 'nullable|string',
-            'parent_id' => 'nullable|exists:categories,id',
+            'parent_id' => ['nullable', Rule::exists('categories', 'id')->where('tenant_id', $tenant->id)],
         ]);
 
         $category->update($validated);

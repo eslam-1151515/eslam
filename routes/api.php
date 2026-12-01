@@ -49,4 +49,11 @@ Route::prefix('v1')->name('api.v1.')->middleware(['auth.apikey', 'throttle:api']
     Route::apiResource('orders', ApiOrderController::class);
     Route::apiResource('categories', CategoryController::class);
     Route::apiResource('customers', CustomerController::class);
+
+    // Inbound Order Webhook endpoint (Dedicated alias for creating orders externally)
+    Route::post('webhooks/orders', [ApiOrderController::class, 'store'])->name('webhooks.orders.store');
+
+    // Store metadata endpoints for external integrations
+    Route::get('governorates', [ApiOrderController::class, 'governorates'])->name('governorates.index');
+    Route::get('store-info', [ApiOrderController::class, 'storeInfo'])->name('store.info');
 });

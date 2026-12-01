@@ -316,15 +316,17 @@ class OrderController extends Controller
             ->toArray();
 
         $productsList = Product::orderBy('name')
-            ->get(['id', 'name', 'price', 'main_image_path', 'colors', 'sizes', 'stock'])
+            ->get(['id', 'name', 'price', 'price_after', 'main_image_path', 'colors', 'sizes', 'custom_variants', 'stock'])
             ->map(function ($p) {
+                $customVariants = is_array($p->custom_variants) ? $p->custom_variants : (json_decode($p->custom_variants ?? '[]', true) ?: []);
                 return [
                     'id'               => $p->id,
                     'name'             => $p->name,
-                    'price'            => (float) $p->price,
+                    'price'            => (float) ($p->price_after ?? $p->price ?? 0),
                     'image_url'        => Product::resolveImageUrl($p->main_image_path) ?: 'https://dummyimage.com/150x150/f3f4f6/9ca3af&text=منتج',
                     'colors'           => is_array($p->colors) ? $p->colors : (json_decode($p->colors ?? '[]', true) ?: []),
                     'sizes'            => is_array($p->sizes) ? $p->sizes : (json_decode($p->sizes ?? '[]', true) ?: []),
+                    'custom_variants'  => $customVariants,
                     'options'          => [],
                     'stock'            => $p->stock,
                 ];
