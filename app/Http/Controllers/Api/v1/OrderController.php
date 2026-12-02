@@ -79,6 +79,7 @@ class OrderController extends Controller
         if ($externalOrderId === '') {
             $externalOrderId = null;
         }
+        $txStarted = false;
 
         try {
             // توحيد المسميات البديلة الشائعة في أنظمة الطلبات والـ Webhooks
@@ -273,8 +274,11 @@ class OrderController extends Controller
                 }
 
                 // تحديد السعر (من الطلب إذا كان ممرر صراحةً أو تلقائياً من المنتج/المتغير/الشرائح)
+                $itemUseStorePrice = array_key_exists('use_store_price', $item)
+                    ? (bool) $item['use_store_price']
+                    : $useStorePrice;
                 $hasExplicitPrice = array_key_exists('price', $item) && $item['price'] !== null && $item['price'] !== '' && is_numeric($item['price']);
-                if ($hasExplicitPrice && !$useStorePrice) {
+                if ($hasExplicitPrice && !$itemUseStorePrice) {
                     $unitPrice = (float) $item['price'];
                     $itemTotal = (int) round($unitPrice * $qty);
                 } elseif ($product) {
@@ -372,6 +376,7 @@ class OrderController extends Controller
             }
 
             DB::beginTransaction();
+            $txStarted = true;
 
             $order = Order::createWithReference([
                 'tenant_id'        => $tenant->id,
@@ -406,14 +411,18 @@ class OrderController extends Controller
                 $deductedQty = 0;
 
                 if (!empty($pieces)) {
+                    $singlePieceMultiQty = (count($pieces) === 1 && (int) $deduction['qty'] > 1 && empty($pieces[0]['qty']));
                     foreach ($pieces as $piece) {
+                        $pieceQty = $singlePieceMultiQty
+                            ? (int) $deduction['qty']
+                            : max(1, (int) ($piece['qty'] ?? 1));
                         $prod->decrementVariantStock(
-                            1,
+                            $pieceQty,
                             $piece['size'] ?? null,
                             $piece['color'] ?? null,
                             is_array($piece['options'] ?? null) ? $piece['options'] : []
                         );
-                        $deductedQty++;
+                        $deductedQty += $pieceQty;
                     }
                 } else {
                     $itemQty = (int) $deduction['qty'];
@@ -456,6 +465,7 @@ class OrderController extends Controller
             }
 
             DB::commit();
+            $txStarted = false;
 
             // إرسال التأكيد التلقائي عبر الواتساب إن كان مفعلاً
             try {
@@ -505,7 +515,9 @@ class OrderController extends Controller
 
             return response()->json($responseBody, 201);
         } catch (ValidationException $e) {
-            DB::rollBack();
+            if ($txStarted) {
+                DB::rollBack();
+            }
             $errBody = [
                 'success' => false,
                 'message' => 'بيانات الطلب غير مكتملة أو غير صحيحة.',
@@ -514,7 +526,9 @@ class OrderController extends Controller
             $this->logInbound($tenant->id, $apiKey?->id, $endpoint, $request, $rawPayload, 422, $errBody, null, $externalOrderId, $startTime);
             return response()->json($errBody, 422);
         } catch (\Throwable $e) {
-            DB::rollBack();
+            if ($txStarted) {
+                DB::rollBack();
+            }
             Log::error('Api\v1\OrderController::store error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
             $errBody = [
                 'success' => false,
@@ -686,11 +700,15 @@ class OrderController extends Controller
             if (!is_array($piece)) {
                 continue;
             }
-            $result[] = [
+            $entry = [
                 'size'    => $piece['size'] ?? $piece['selectedSize'] ?? null,
                 'color'   => $piece['color'] ?? $piece['selectedColor'] ?? null,
                 'options' => $this->normalizeItemOptions($piece),
             ];
+            if (isset($piece['qty']) && is_numeric($piece['qty']) && (int) $piece['qty'] > 0) {
+                $entry['qty'] = (int) $piece['qty'];
+            }
+            $result[] = $entry;
         }
         return $result;
     }

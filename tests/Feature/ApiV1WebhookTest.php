@@ -326,6 +326,80 @@ class ApiV1WebhookTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_api_v1_messenger_bot_payload_decrements_each_code_from_variants_stock(): void
+    {
+        $category = Category::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'حجاب',
+            'name_ar' => 'حجاب',
+        ]);
+
+        $gov = ShippingGovernorate::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'القاهرة',
+            'price' => 60,
+            'is_active' => true,
+        ]);
+
+        $product = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'category_id' => $category->id,
+            'name' => 'طباقية كابتشينو 3*1',
+            'price' => 250,
+            'price_before' => 500,
+            'price_after' => 250,
+            'stock' => 300,
+            'shipping_type' => 'governorate',
+            'custom_variants' => [
+                ['name' => 'الكود', 'values' => ['كود 51', 'كود 52', 'كود 53']],
+            ],
+            'variants_stock' => [
+                ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 51'], 'price' => null, 'qty' => '100'],
+                ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 52'], 'price' => null, 'qty' => '100'],
+                ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 53'], 'price' => null, 'qty' => '100'],
+            ],
+            'price_tiers' => [
+                ['min_qty' => '2', 'price' => '380'],
+                ['min_qty' => '3', 'price' => '540'],
+            ],
+        ]);
+
+        $response = $this->withHeaders([
+            'X-API-Key' => $this->apiKey->key,
+        ])->postJson('http://apitest.fastorder.test/api/v1/webhooks/orders', [
+            'customer_name' => 'عميلة ماسنجر',
+            'customer_phone' => '01012345678',
+            'customer_address' => 'مدينة نصر',
+            'governorate_id' => $gov->id,
+            'shipping_cost' => 60,
+            'use_store_price' => false,
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'qty' => 3,
+                    'price' => 180,
+                    'use_store_price' => false,
+                    'piecesSelections' => [
+                        ['options' => ['الكود' => 'كود 51']],
+                        ['options' => ['الكود' => 'كود 51']],
+                        ['options' => ['الكود' => 'كود 52']],
+                    ],
+                ],
+            ],
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.subtotal', 540)
+            ->assertJsonPath('data.shipping_cost', 60)
+            ->assertJsonPath('data.total', 600);
+
+        $product->refresh();
+        $this->assertEquals(297, $product->stock);
+        $this->assertEquals(98, $product->variants_stock[0]['qty']); // كود 51: 100 - 2 = 98
+        $this->assertEquals(99, $product->variants_stock[1]['qty']); // كود 52: 100 - 1 = 99
+        $this->assertEquals(100, $product->variants_stock[2]['qty']); // كود 53 untouched
+    }
+
     public function test_merchant_can_access_api_keys_and_webhooks_pages(): void
     {
         session(['tenant_id' => $this->tenant->id]);
