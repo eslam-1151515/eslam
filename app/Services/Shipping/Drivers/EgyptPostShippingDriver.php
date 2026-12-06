@@ -41,7 +41,7 @@ class EgyptPostShippingDriver implements ShippingProviderInterface
                 'recipient_phone' => $order->customer_phone,
                 'address' => $order->shipping_address ?: 'Cairo, Egypt',
                 'governorate' => $order->governorate ?: 'Cairo',
-                'cod_amount' => (float) $order->total_amount,
+                'cod_amount' => $order->getCodDueAmount(),
             ]);
 
             if ($response->successful()) {

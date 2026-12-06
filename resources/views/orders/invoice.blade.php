@@ -244,6 +244,20 @@
                     <span class="detail-label">تاريخ الطلب:</span>
                     <span class="detail-value">{{ \Carbon\Carbon::parse($order->created_at)->format('Y/m/d h:i A') }}</span>
                 </div>
+                <div class="detail-item">
+                    <span class="detail-label">طريقة الدفع:</span>
+                    <span class="detail-value">{{ $order->getPaymentMethodLabel() }}</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">حالة الدفع:</span>
+                    <span class="detail-value" style="font-weight: bold; color: {{ $order->isPaidOnline() ? '#059669' : '#b45309' }};">
+                        @if($order->isPaidOnline())
+                            ✅ مدفوع إلكترونياً
+                        @else
+                            {{ $order->getPaymentStatusLabel() }}
+                        @endif
+                    </span>
+                </div>
             </div>
 
             <!-- Customer Information -->
@@ -337,6 +351,17 @@
                 <span>المجموع الكلي:</span>
                 <span>{{ number_format($order->total, 0) }} ج.م</span>
             </div>
+            @if($order->isPaidOnline())
+            <div class="total-row" style="margin-top: 8px; padding: 10px 12px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; color: #065f46; font-weight: bold;">
+                <span>المبلغ المطلوب تحصيله عند الاستلام:</span>
+                <span>0 ج.م (تم الدفع إلكترونياً)</span>
+            </div>
+            @else
+            <div class="total-row" style="margin-top: 8px; font-weight: bold; color: #374151;">
+                <span>المطلوب تحصيله عند الاستلام:</span>
+                <span>{{ number_format($order->getCodDueAmount(), 0) }} ج.م</span>
+            </div>
+            @endif
         </div>
 
         <!-- Footer -->

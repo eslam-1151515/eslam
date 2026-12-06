@@ -244,6 +244,26 @@ class KashierService
     }
 
     /**
+     * Build a KashierService instance scoped to a tenant's PaymentGateway record.
+     */
+    public static function forGateway(?\App\Models\PaymentGateway $gateway): self
+    {
+        if (!$gateway) {
+            return new self();
+        }
+
+        $creds = is_array($gateway->credentials) ? $gateway->credentials : [];
+        $settings = is_array($gateway->settings) ? $gateway->settings : [];
+
+        $merchantId = (string) ($creds['merchant_id'] ?? '');
+        $apiKey = (string) ($creds['api_key'] ?? $creds['payment_api_key'] ?? '');
+        $secretKey = (string) ($creds['secret_key'] ?? '');
+        $mode = (!empty($settings['is_live']) || ($settings['mode'] ?? '') === 'live') ? 'live' : 'test';
+
+        return new self($merchantId, $apiKey, $secretKey, $mode);
+    }
+
+    /**
      * Validate the HMAC-SHA256 signature sent by Kashier (for redirect or webhook).
      *
      * Kashier signs an ordered list of 10 fields:
@@ -288,6 +308,141 @@ class KashierService
         $sigSec = strtolower(hash_hmac('sha256', $message, $this->secretKey));
 
         return hash_equals($sigApi, $cleanSig) || hash_equals($sigSec, $cleanSig);
+    }
+
+    /**
+     * Validate Kashier server-to-server webhook signature (supports signatureKeys, raw body, and redirect format).
+     */
+    public function verifyWebhookSignature(array $payload, array $data, ?string $signature, string $rawBody = ''): bool
+    {
+        if (empty($signature)) {
+            return false;
+        }
+
+        if ($this->verifySignature($data, $signature) || $this->verifySignature($payload, $signature)) {
+            return true;
+        }
+
+        $cleanSig = strtolower(trim($signature));
+        $keys = array_values(array_unique(array_filter([
+            $this->paymentApiKey,
+            $this->secretKey,
+        ], fn ($k) => is_string($k) && $k !== '')));
+
+        if (empty($keys)) {
+            return false;
+        }
+
+        $matchesAnyKey = function (string $message) use ($keys, $cleanSig): bool {
+            foreach ($keys as $key) {
+                $computed = strtolower(hash_hmac('sha256', $message, $key));
+                if (hash_equals($computed, $cleanSig)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if ($rawBody !== '' && $matchesAnyKey($rawBody)) {
+            return true;
+        }
+
+        $source = !empty($data) ? $data : $payload;
+        $sigKeys = $data['signatureKeys'] ?? $payload['signatureKeys'] ?? null;
+
+        $keySets = [];
+        if (is_array($sigKeys) && !empty($sigKeys)) {
+            $filtered = array_values(array_filter($sigKeys, fn ($k) => is_string($k) && !in_array($k, ['signature', 'signatureKeys'], true)));
+            if (!empty($filtered)) {
+                $sorted = $filtered;
+                sort($sorted, SORT_STRING);
+                $keySets[] = $sorted;
+                if ($sorted !== $filtered) {
+                    $keySets[] = $filtered;
+                }
+            }
+        } else {
+            $flatKeys = array_values(array_filter(array_keys($source), fn ($k) => is_string($k) && !in_array($k, ['signature', 'signatureKeys'], true)));
+            sort($flatKeys, SORT_STRING);
+            if (!empty($flatKeys)) {
+                $keySets[] = $flatKeys;
+            }
+        }
+
+        foreach ($keySets as $orderedKeys) {
+            $rawParts = [];
+            $rfcParts = [];
+            $queryParts = [];
+
+            foreach ($orderedKeys as $key) {
+                if (!array_key_exists($key, $source)) {
+                    continue;
+                }
+                $val = $source[$key];
+                if (is_bool($val)) {
+                    $str = $val ? 'true' : 'false';
+                } elseif (is_null($val)) {
+                    $str = '';
+                } elseif (is_array($val)) {
+                    $str = json_encode($val, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                } else {
+                    $str = (string) $val;
+                }
+
+                $rawParts[] = "{$key}={$str}";
+                $rfcParts[] = rawurlencode($key) . '=' . rawurlencode($str);
+                $queryParts[] = urlencode($key) . '=' . urlencode($str);
+            }
+
+            foreach ([implode('&', $rawParts), implode('&', $rfcParts), implode('&', $queryParts)] as $msg) {
+                if ($msg !== '' && $matchesAnyKey($msg)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Query Kashier v3 payment sessions to verify an order session payment status directly.
+     */
+    public function verifyStoreOrderSessionPaid(int $tenantId, int $orderId): ?array
+    {
+        if (empty($this->secretKey) || empty($this->paymentApiKey)) {
+            return null;
+        }
+
+        $targetRef = "STORE_ORDER_{$tenantId}_{$orderId}";
+
+        try {
+            $response = \Illuminate\Support\Facades\Http::timeout(8)->withHeaders([
+                'Authorization' => $this->secretKey,
+                'api-key'       => $this->paymentApiKey,
+            ])->get($this->getBaseUrl() . '/v3/payment/sessions', [
+                'limit' => 20,
+                'page'  => 1,
+            ]);
+
+            if ($response->successful()) {
+                $sessions = $response->json('data') ?? [];
+                foreach ($sessions as $session) {
+                    if (($session['merchantOrderId'] ?? '') === $targetRef) {
+                        $status = strtoupper((string) ($session['status'] ?? ''));
+                        if (in_array($status, ['PAID', 'CAPTURED', 'SUCCESS'], true)) {
+                            return $session;
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Kashier session verification lookup failed', [
+                'target' => $targetRef,
+                'error'  => $e->getMessage(),
+            ]);
+        }
+
+        return null;
     }
 
     /**

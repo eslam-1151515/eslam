@@ -452,8 +452,14 @@ class CheckoutController extends Controller
     {
         $orderId = $request->query('order_id') ?? $request->input('order_id');
         if (!$orderId) {
-            $mOrderId = (string) ($request->query('merchantOrderId') ?? $request->query('orderId') ?? $request->input('merchantOrderId') ?? '');
+            $mOrderId = (string) ($request->query('merchantOrderId')
+                ?? $request->query('merchant_order_id')
+                ?? $request->query('orderId')
+                ?? $request->input('merchantOrderId')
+                ?? '');
             if (preg_match('/STORE_ORDER[_-]\d+[_-](\d+)/i', $mOrderId, $matches)) {
+                $orderId = (int) $matches[1];
+            } elseif (preg_match('/ORDER_.+_(\d+)$/i', $mOrderId, $matches)) {
                 $orderId = (int) $matches[1];
             }
         }
@@ -468,12 +474,61 @@ class CheckoutController extends Controller
             return redirect('/')->with('error', 'الطلب غير موجود.');
         }
 
-        if ($success) {
-            $transId = $request->query('transactionId') ?? $request->query('id') ?? $request->query('transaction_id') ?? ('TRX_' . time());
+        // Verify signature when returned by gateway (or verify directly via gateway API if unsigned)
+        if ($provider === 'kashier') {
+            $gateway = \App\Models\PaymentGateway::withoutGlobalScopes()
+                ->where('tenant_id', $order->tenant_id)
+                ->where('provider', 'kashier')
+                ->first();
+            $kashierService = \App\Services\KashierService::forGateway($gateway);
+            $sig = $request->query('signature') ?? $request->input('signature') ?? $request->header('x-kashier-signature');
+
+            if (!empty($sig)) {
+                $sigValid = $kashierService->verifySignature($request->query(), (string) $sig)
+                    || $kashierService->verifyWebhookSignature($request->all(), $request->all(), (string) $sig, $request->getContent());
+                if (!$sigValid) {
+                    \Illuminate\Support\Facades\Log::warning('Kashier Callback: Invalid signature rejected', [
+                        'order_id' => $order->id,
+                        'query'    => $request->query(),
+                    ]);
+                    $success = false;
+                }
+            } elseif ($success && $order->payment_status !== 'paid') {
+                // Unsigned redirect: double-check with Kashier session API before trusting URL flags
+                $session = $kashierService->verifyStoreOrderSessionPaid((int) $order->tenant_id, (int) $order->id);
+                if (!$session) {
+                    \Illuminate\Support\Facades\Log::warning('Kashier Callback: Unsigned redirect could not be verified', [
+                        'order_id' => $order->id,
+                    ]);
+                    $success = false;
+                }
+            }
+        } elseif ($provider === 'paymob') {
+            $hmac = (string) ($request->query('hmac') ?? $request->input('hmac') ?? '');
+            $gateway = \App\Models\PaymentGateway::withoutGlobalScopes()
+                ->where('tenant_id', $order->tenant_id)
+                ->where('provider', 'paymob')
+                ->first();
+            $creds = ($gateway && is_array($gateway->credentials)) ? $gateway->credentials : [];
+            $hmacSecret = (string) ($creds['hmac_secret'] ?? \App\Models\Setting::getValue('paymob_hmac_secret', ''));
+            if ($hmacSecret !== '' && $success && $order->payment_status !== 'paid') {
+                $paymobService = new \App\Services\PaymobService();
+                if ($hmac === '' || !$paymobService->verifyHmac($request->all(), $hmac, $hmacSecret)) {
+                    \Illuminate\Support\Facades\Log::warning('Paymob Callback: Invalid or missing HMAC rejected', [
+                        'order_id' => $order->id,
+                    ]);
+                    $success = false;
+                }
+            }
+        }
+
+        if ($success || $order->payment_status === 'paid') {
+            $transId = $request->query('transactionId') ?? $request->query('id') ?? $request->query('transaction_id') ?? ($order->transaction_id ?: ('TRX_' . time()));
+            $newStatus = in_array($order->status, ['pending', 'processing'], true) ? 'confirmed' : $order->status;
             $order->update([
                 'payment_status' => 'paid',
                 'transaction_id' => $transId,
-                'status'         => 'processing',
+                'status'         => $newStatus,
             ]);
 
             // إرسال رسالة التأكيد عبر الواتس بعد نجاح الدفع

@@ -23,6 +23,7 @@ export default function OrdersIndex({
     const [quickFilter, setQuickFilter] = useState(filters?.quick_filter || '');
     const [printStatus, setPrintStatus] = useState(filters?.print_status || '');
     const [shippingStatus, setShippingStatus] = useState(filters?.shipping_status || '');
+    const [paymentStatus, setPaymentStatus] = useState(filters?.payment_status || '');
     const [showInsufficientModal, setShowInsufficientModal] = useState(false);
 
     // Bulk selection & actions state
@@ -54,6 +55,7 @@ export default function OrdersIndex({
             quick_filter: quickFilter,
             print_status: printStatus,
             shipping_status: shippingStatus,
+            payment_status: paymentStatus,
         }, { preserveState: true });
     };
 
@@ -69,6 +71,7 @@ export default function OrdersIndex({
             quick_filter: quickFilter,
             print_status: printStatus,
             shipping_status: shippingStatus,
+            payment_status: paymentStatus,
         }, { preserveState: true });
     };
 
@@ -85,6 +88,7 @@ export default function OrdersIndex({
             quick_filter: quickFilter,
             print_status: printStatus,
             shipping_status: shippingStatus,
+            payment_status: paymentStatus,
         }, { preserveState: true });
     };
 
@@ -98,6 +102,7 @@ export default function OrdersIndex({
         setQuickFilter('');
         setPrintStatus('');
         setShippingStatus('');
+        setPaymentStatus('');
         setSelectedIds([]);
         router.get('/admin/orders', {}, { replace: true });
     };
@@ -247,8 +252,9 @@ export default function OrdersIndex({
 
 
     const statusConfig = {
-        pending:   { text: 'في الانتظار', color: 'bg-yellow-50 text-yellow-700 border-yellow-100' },
-        confirmed: { text: 'مؤكد', color: 'bg-blue-50 text-blue-700 border-blue-100' },
+        pending:    { text: 'في الانتظار', color: 'bg-yellow-50 text-yellow-700 border-yellow-100' },
+        processing: { text: 'قيد التجهيز', color: 'bg-cyan-50 text-cyan-700 border-cyan-100' },
+        confirmed:  { text: 'مؤكد', color: 'bg-blue-50 text-blue-700 border-blue-100' },
         shipped:   { text: 'مع شركة الشحن', color: 'bg-purple-50 text-purple-700 border-purple-100' },
         delivered: { text: 'تم التسليم', color: 'bg-green-50 text-green-700 border-green-100' },
         cancelled: { text: 'ملغي', color: 'bg-red-50 text-red-700 border-red-100' },
@@ -363,14 +369,14 @@ export default function OrdersIndex({
 
                         <div className="hidden md:flex flex-wrap items-center gap-2">
                             <a
-                                href={`/admin/orders/export?format=excel&search=${search}&status=${status}&date_from=${dateFrom}&date_to=${dateTo}&product_id=${productId}`}
+                                href={`/admin/orders/export?format=excel&search=${search}&status=${status}&date_from=${dateFrom}&date_to=${dateTo}&product_id=${productId}&payment_status=${paymentStatus}`}
                                 className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 text-white rounded-xl text-sm font-bold hover:bg-emerald-700 transition-colors shadow-sm"
                                 title="تصدير الأوردرات كـ Excel"
                             >
                                 📥 excel الأوردرات
                             </a>
                             <a
-                                href={`/admin/orders/export?format=pdf&search=${search}&status=${status}&date_from=${dateFrom}&date_to=${dateTo}&product_id=${productId}`}
+                                href={`/admin/orders/export?format=pdf&search=${search}&status=${status}&date_from=${dateFrom}&date_to=${dateTo}&product_id=${productId}&payment_status=${paymentStatus}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-bold hover:bg-blue-700 transition-colors shadow-sm"
@@ -455,6 +461,7 @@ export default function OrdersIndex({
                                     quick_filter: next,
                                     print_status: printStatus,
                                     shipping_status: shippingStatus,
+                                    payment_status: paymentStatus,
                                 }, { preserveState: true });
                             }}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shadow-2xs ${
@@ -484,6 +491,7 @@ export default function OrdersIndex({
                                     quick_filter: next,
                                     print_status: printStatus,
                                     shipping_status: shippingStatus,
+                                    payment_status: paymentStatus,
                                 }, { preserveState: true });
                             }}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shadow-2xs ${
@@ -513,6 +521,7 @@ export default function OrdersIndex({
                                     quick_filter: quickFilter,
                                     print_status: printStatus,
                                     shipping_status: next,
+                                    payment_status: paymentStatus,
                                 }, { preserveState: true });
                             }}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shadow-2xs ${
@@ -542,6 +551,7 @@ export default function OrdersIndex({
                                     quick_filter: quickFilter,
                                     print_status: next,
                                     shipping_status: shippingStatus,
+                                    payment_status: paymentStatus,
                                 }, { preserveState: true });
                             }}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shadow-2xs ${
@@ -556,13 +566,76 @@ export default function OrdersIndex({
                             </span>
                         </button>
 
-                        {(quickFilter || printStatus || shippingStatus) && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const next = paymentStatus === 'paid' ? '' : 'paid';
+                                setPaymentStatus(next);
+                                router.get('/admin/orders', {
+                                    search,
+                                    status,
+                                    date_from: dateFrom,
+                                    date_to: dateTo,
+                                    product_id: productId,
+                                    per_page: perPage,
+                                    quick_filter: quickFilter,
+                                    print_status: printStatus,
+                                    shipping_status: shippingStatus,
+                                    payment_status: next,
+                                }, { preserveState: true });
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shadow-2xs ${
+                                paymentStatus === 'paid'
+                                    ? 'bg-teal-600 text-white border-teal-600 shadow-sm'
+                                    : 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
+                            }`}
+                        >
+                            <span>💳 مدفوع إلكترونياً</span>
+                            <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-mono font-extrabold ${paymentStatus === 'paid' ? 'bg-teal-700 text-white' : 'bg-teal-200 text-teal-900'}`}>
+                                {fulfillmentCounts?.paid_online ?? 0}
+                            </span>
+                        </button>
+
+                        {((statusCounts?.processing ?? 0) > 0 || status === 'processing') && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const next = status === 'processing' ? '' : 'processing';
+                                    setStatus(next);
+                                    router.get('/admin/orders', {
+                                        search,
+                                        status: next,
+                                        date_from: dateFrom,
+                                        date_to: dateTo,
+                                        product_id: productId,
+                                        per_page: perPage,
+                                        quick_filter: quickFilter,
+                                        print_status: printStatus,
+                                        shipping_status: shippingStatus,
+                                        payment_status: paymentStatus,
+                                    }, { preserveState: true });
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shadow-2xs ${
+                                    status === 'processing'
+                                        ? 'bg-cyan-600 text-white border-cyan-600 shadow-sm'
+                                        : 'bg-cyan-50 text-cyan-800 border-cyan-200 hover:bg-cyan-100'
+                                }`}
+                            >
+                                <span>⏳ قيد التجهيز</span>
+                                <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-mono font-extrabold ${status === 'processing' ? 'bg-cyan-700 text-white' : 'bg-cyan-200 text-cyan-900'}`}>
+                                    {statusCounts?.processing ?? 0}
+                                </span>
+                            </button>
+                        )}
+
+                        {(quickFilter || printStatus || shippingStatus || paymentStatus) && (
                             <button
                                 type="button"
                                 onClick={() => {
                                     setQuickFilter('');
                                     setPrintStatus('');
                                     setShippingStatus('');
+                                    setPaymentStatus('');
                                     router.get('/admin/orders', {
                                         search,
                                         status,
@@ -653,7 +726,7 @@ export default function OrdersIndex({
                 {/* Mobile Export Buttons */}
                 <div className="md:hidden flex gap-2">
                     <a
-                        href={`/admin/orders/export?format=excel&search=${search}&status=${status}&date_from=${dateFrom}&date_to=${dateTo}&product_id=${productId}`}
+                        href={`/admin/orders/export?format=excel&search=${search}&status=${status}&date_from=${dateFrom}&date_to=${dateTo}&product_id=${productId}&payment_status=${paymentStatus}`}
                         className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 transition-colors shadow-sm"
                     >
                         excel الأوردرات المفتوحة

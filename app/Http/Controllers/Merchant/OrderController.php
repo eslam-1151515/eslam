@@ -77,6 +77,15 @@ class OrderController extends Controller
             }
         }
 
+        // فلاتر الدفع الإلكتروني
+        if ($request->filled('payment_status')) {
+            if ($request->payment_status === 'paid') {
+                $query->where('payment_status', 'paid');
+            } elseif ($request->payment_status === 'unpaid') {
+                $query->where('payment_status', '!=', 'paid');
+            }
+        }
+
         // الفلاتر السريعة
         if ($request->filled('quick_filter')) {
             if ($request->quick_filter === 'ready_to_ship') {
@@ -118,13 +127,14 @@ class OrderController extends Controller
         }
 
         $statusCounts = [
-            'total'     => $statsQuery->count(),
-            'pending'   => (clone $statsQuery)->where('status', 'pending')->count(),
-            'confirmed' => (clone $statsQuery)->where('status', 'confirmed')->count(),
-            'shipped'   => (clone $statsQuery)->where('status', 'shipped')->count(),
-            'delivered' => (clone $statsQuery)->where('status', 'delivered')->count(),
-            'cancelled' => (clone $statsQuery)->where('status', 'cancelled')->count(),
-            'fake'      => (clone $statsQuery)->where('status', 'fake')->count(),
+            'total'      => $statsQuery->count(),
+            'pending'    => (clone $statsQuery)->where('status', 'pending')->count(),
+            'processing' => (clone $statsQuery)->where('status', 'processing')->count(),
+            'confirmed'  => (clone $statsQuery)->where('status', 'confirmed')->count(),
+            'shipped'    => (clone $statsQuery)->where('status', 'shipped')->count(),
+            'delivered'  => (clone $statsQuery)->where('status', 'delivered')->count(),
+            'cancelled'  => (clone $statsQuery)->where('status', 'cancelled')->count(),
+            'fake'       => (clone $statsQuery)->where('status', 'fake')->count(),
         ];
 
         $fulfillmentCounts = [
@@ -132,6 +142,7 @@ class OrderController extends Controller
             'unprinted_confirmed' => (clone $statsQuery)->where('status', 'confirmed')->where('is_printed', false)->count(),
             'printed'             => (clone $statsQuery)->where('is_printed', true)->count(),
             'shipped'             => (clone $statsQuery)->whereHas('shipment')->count(),
+            'paid_online'         => (clone $statsQuery)->where('payment_status', 'paid')->count(),
         ];
 
         // حساب المجموع الإجمالي للطلبات المفلترة (باستثناء الملغية والوهمية)
@@ -216,7 +227,7 @@ class OrderController extends Controller
         }
 
         $filters = array_merge(
-            $request->only(['search', 'status', 'date_from', 'date_to', 'product_id', 'print_status', 'shipping_status', 'quick_filter']),
+            $request->only(['search', 'status', 'date_from', 'date_to', 'product_id', 'print_status', 'shipping_status', 'payment_status', 'quick_filter']),
             ['per_page' => $perPage]
         );
 
@@ -496,7 +507,7 @@ class OrderController extends Controller
     public function updateStatus(Request $request, Order $order)
     {
         $validated = $request->validate([
-            'status' => 'required|in:pending,confirmed,shipped,delivered,cancelled,fake',
+            'status' => 'required|in:pending,processing,confirmed,shipped,delivered,cancelled,fake',
             'notes'  => 'nullable|string|max:1000',
         ]);
 
@@ -652,6 +663,13 @@ class OrderController extends Controller
         if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
+        if ($request->filled('payment_status')) {
+            if ($request->payment_status === 'paid') {
+                $query->where('payment_status', 'paid');
+            } elseif ($request->payment_status === 'unpaid') {
+                $query->where('payment_status', '!=', 'paid');
+            }
+        }
 
         $orders = $query->latest()->get();
 
@@ -670,7 +688,7 @@ class OrderController extends Controller
             $file = fopen('php://output', 'w');
             fputs($file, "\xEF\xBB\xBF"); // UTF-8 BOM for Excel
 
-            fputcsv($file, ['#', 'الرقم المرجعي', 'العميل', 'الهاتف', 'المحافظة', 'العنوان', 'المنتجات', 'المجموع الفرعي', 'الشحن', 'الإجمالي', 'ملاحظات', 'التاريخ']);
+            fputcsv($file, ['#', 'الرقم المرجعي', 'العميل', 'الهاتف', 'المحافظة', 'العنوان', 'المنتجات', 'المجموع الفرعي', 'الشحن', 'الإجمالي', 'طريقة الدفع', 'حالة الدفع', 'المطلوب تحصيله', 'ملاحظات', 'التاريخ']);
 
             foreach ($orders as $order) {
                 $items = collect($order->items)->map(function($i) {
@@ -692,6 +710,9 @@ class OrderController extends Controller
                     $order->subtotal ?? 0,
                     $order->shipping_cost ?? 0,
                     $order->total ?? 0,
+                    $order->getPaymentMethodLabel(),
+                    $order->getPaymentStatusLabel(),
+                    $order->getCodDueAmount(),
                     $order->notes ?? '',
                     $order->created_at?->format('Y/m/d H:i'),
                 ]);
@@ -846,7 +867,7 @@ class OrderController extends Controller
         $request->validate([
             'order_ids' => 'required|array',
             'order_ids.*' => 'integer',
-            'status' => 'required|string|in:pending,confirmed,shipped,delivered,cancelled,fake',
+            'status' => 'required|string|in:pending,processing,confirmed,shipped,delivered,cancelled,fake',
         ]);
 
         $orders = Order::whereIn('id', $request->order_ids)->get();
@@ -866,6 +887,7 @@ class OrderController extends Controller
 
         $statusTitles = [
             'pending' => 'في الانتظار',
+            'processing' => 'قيد التجهيز',
             'confirmed' => 'مؤكد',
             'shipped' => 'مع شركة الشحن',
             'delivered' => 'تم التسليم',
@@ -916,6 +938,9 @@ class OrderController extends Controller
                 'المجموع',
                 'سعر الشحن',
                 'الإجمالي',
+                'طريقة الدفع',
+                'حالة الدفع',
+                'المطلوب تحصيله',
                 'الحالة',
                 'حالة الطباعة',
                 'شركة الشحن',
@@ -926,6 +951,7 @@ class OrderController extends Controller
 
             $statusTitles = [
                 'pending' => 'في الانتظار',
+                'processing' => 'قيد التجهيز',
                 'confirmed' => 'مؤكد',
                 'shipped' => 'مع شركة الشحن',
                 'delivered' => 'تم التسليم',
@@ -954,6 +980,9 @@ class OrderController extends Controller
                     $order->subtotal ?? 0,
                     $order->shipping_cost ?? 0,
                     $order->total ?? 0,
+                    $order->getPaymentMethodLabel(),
+                    $order->getPaymentStatusLabel(),
+                    $order->getCodDueAmount(),
                     $statusTitles[$order->status] ?? $order->status,
                     $order->is_printed ? 'تمت الطباعة' : 'غير مطبوع',
                     $order->shipment ? strtoupper($order->shipment->provider) : 'لم يُرسل',

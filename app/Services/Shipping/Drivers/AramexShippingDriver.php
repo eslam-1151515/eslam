@@ -79,7 +79,9 @@ class AramexShippingDriver implements ShippingProviderInterface
                         ],
                         'ShippingDateTime' => now()->toIso8601String(),
                         'DueDate' => now()->addDays(2)->toIso8601String(),
-                        'Comments' => "Order #{$order->reference_number}",
+                        'Comments' => $order->isPaidOnline()
+                            ? "Order #{$order->reference_number} - Paid Online (No COD)"
+                            : "Order #{$order->reference_number}",
                         'PickupLocation' => 'Reception',
                         'OperationsInstructions' => 'Handle with care',
                         'Details' => [
@@ -90,7 +92,7 @@ class AramexShippingDriver implements ShippingProviderInterface
                             'GoodsOriginCountry' => 'EG',
                             'NumberOfPieces' => $itemsCount,
                             'ProductGroup' => 'DOM',
-                            'ProductType' => 'CDS', // Cash on delivery domestic
+                            'ProductType' => 'CDS',
                             'PaymentType' => 'P',
                             'CustomsValueAmount' => [
                                 'CurrencyCode' => 'EGP',
@@ -98,7 +100,7 @@ class AramexShippingDriver implements ShippingProviderInterface
                             ],
                             'CashOnDeliveryAmount' => [
                                 'CurrencyCode' => 'EGP',
-                                'Value' => (float) $order->total,
+                                'Value' => $order->getCodDueAmount(),
                             ],
                         ],
                     ]

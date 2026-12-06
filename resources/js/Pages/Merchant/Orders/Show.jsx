@@ -181,6 +181,7 @@ export default function OrderShow({ order, productsList = [], governoratesList =
     const getStatusText = (status) => {
         const statuses = {
             pending: 'في الانتظار',
+            processing: 'قيد التجهيز',
             confirmed: 'مؤكد',
             shipped: 'في التوصيل',
             delivered: 'تم التسليم',
@@ -193,6 +194,7 @@ export default function OrderShow({ order, productsList = [], governoratesList =
     const getStatusBadgeClass = (status) => {
         const classes = {
             pending: 'bg-yellow-50 text-yellow-700 border-yellow-100',
+            processing: 'bg-cyan-50 text-cyan-700 border-cyan-100',
             confirmed: 'bg-blue-50 text-blue-700 border-blue-100',
             shipped: 'bg-purple-50 text-purple-700 border-purple-100',
             delivered: 'bg-green-50 text-green-700 border-green-100',
@@ -402,6 +404,7 @@ ${totalsBlock}${shippingBlock}`;
                                 className="bg-white border border-gray-300 rounded-lg text-xs px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-gray-800"
                             >
                                 <option value="pending">في الانتظار</option>
+                                {order.status === 'processing' && <option value="processing">قيد التجهيز</option>}
                                 <option value="confirmed">مؤكد</option>
                                 <option value="shipped">في التوصيل</option>
                                 <option value="delivered">تم التسليم</option>

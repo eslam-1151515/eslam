@@ -65,7 +65,7 @@ class BostaShippingDriver implements ShippingProviderInterface
                     'lastName'  => $lastName,
                     'phone'     => $order->customer_phone,
                 ],
-                'cod' => (float) $order->total,
+                'cod' => $order->getCodDueAmount(),
                 'businessReference' => (string) $order->reference_number,
                 'notes' => $order->notes ?: "طلب من متجر رقم #{$order->reference_number}",
             ];

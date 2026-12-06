@@ -88,6 +88,7 @@
                     <th>المجموع الفرعي</th>
                     <th>الشحن</th>
                     <th>الإجمالي</th>
+                    <th>الدفع والتحصيل</th>
                     <th>ملاحظات</th>
                     <th>التاريخ</th>
                 </tr>
@@ -121,6 +122,14 @@
                     <td>{{ number_format($order->subtotal) }}</td>
                     <td>{{ number_format($order->shipping_cost) }}</td>
                     <td style="font-weight:bold; color:#10b981">{{ number_format($order->total) }}</td>
+                    <td>
+                        <div style="font-weight:bold; font-size:11px;">{{ $order->getPaymentMethodLabel() }}</div>
+                        @if($order->isPaidOnline())
+                            <div style="color:#059669; font-weight:bold; font-size:11px;">✅ مدفوع (التحصيل: 0 ج.م)</div>
+                        @else
+                            <div style="color:#b45309; font-size:11px;">{{ $order->getPaymentStatusLabel() }} ({{ number_format($order->getCodDueAmount()) }} ج.م)</div>
+                        @endif
+                    </td>
                     <td>{{ $order->notes }}</td>
                     <td dir="ltr">{{ $order->created_at->format('Y/m/d h:i A') }}</td>
                 </tr>

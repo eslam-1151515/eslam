@@ -312,9 +312,11 @@ class PaymobService
     /**
      * Verify HMAC hash from Paymob Callback/Webhook.
      */
-    public function verifyHmac(array $data, ?string $receivedHmac): bool
+    public function verifyHmac(array $data, ?string $receivedHmac, ?string $secretOverride = null): bool
     {
-        if (empty($this->hmacSecret)) {
+        $secret = $secretOverride !== null ? $secretOverride : $this->hmacSecret;
+
+        if (empty($secret)) {
             // If no secret configured, accept during initial setup
             return true;
         }
@@ -323,33 +325,39 @@ class PaymobService
             return false;
         }
 
-        // Keys order required by Paymob
-        $keys = [
-            'amount_cents',
-            'created_at',
-            'currency',
-            'error_occured',
-            'has_parent_transaction',
-            'id',
-            'integration_id',
-            'is_3d_secure',
-            'is_auth',
-            'is_capture',
-            'is_refunded',
-            'is_standalone_payment',
-            'is_voided',
-            'order_id', // or order.id
-            'owner',
-            'pending',
-            'source_data_pan', // or source_data.pan
-            'source_data_sub_type',
-            'source_data_type',
-            'success',
+        $orderId = $data['order_id']
+            ?? (is_array($data['order'] ?? null) ? ($data['order']['id'] ?? '') : ($data['order'] ?? ''));
+
+        $sourceData = is_array($data['source_data'] ?? null) ? $data['source_data'] : [];
+        $sourcePan = $data['source_data_pan'] ?? $sourceData['pan'] ?? '';
+        $sourceSubType = $data['source_data_sub_type'] ?? $sourceData['sub_type'] ?? '';
+        $sourceType = $data['source_data_type'] ?? $sourceData['type'] ?? '';
+
+        $resolved = [
+            'amount_cents'          => $data['amount_cents'] ?? '',
+            'created_at'            => $data['created_at'] ?? '',
+            'currency'              => $data['currency'] ?? '',
+            'error_occured'         => $data['error_occured'] ?? '',
+            'has_parent_transaction'=> $data['has_parent_transaction'] ?? '',
+            'id'                    => $data['id'] ?? '',
+            'integration_id'        => $data['integration_id'] ?? '',
+            'is_3d_secure'          => $data['is_3d_secure'] ?? '',
+            'is_auth'               => $data['is_auth'] ?? '',
+            'is_capture'            => $data['is_capture'] ?? '',
+            'is_refunded'           => $data['is_refunded'] ?? '',
+            'is_standalone_payment' => $data['is_standalone_payment'] ?? '',
+            'is_voided'             => $data['is_voided'] ?? '',
+            'order'                 => $orderId,
+            'owner'                 => $data['owner'] ?? '',
+            'pending'               => $data['pending'] ?? '',
+            'source_data_pan'       => $sourcePan,
+            'source_data_sub_type'  => $sourceSubType,
+            'source_data_type'      => $sourceType,
+            'success'               => $data['success'] ?? '',
         ];
 
         $concatenated = '';
-        foreach ($keys as $key) {
-            $val = $data[$key] ?? '';
+        foreach ($resolved as $val) {
             if (is_bool($val)) {
                 $concatenated .= $val ? 'true' : 'false';
             } else {
@@ -357,9 +365,9 @@ class PaymobService
             }
         }
 
-        $calculatedHmac = hash_hmac('sha512', $concatenated, $this->hmacSecret);
+        $calculatedHmac = strtolower(hash_hmac('sha512', $concatenated, $secret));
 
-        return hash_equals($calculatedHmac, $receivedHmac);
+        return hash_equals($calculatedHmac, strtolower(trim($receivedHmac)));
     }
 
     /**

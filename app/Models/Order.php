@@ -206,4 +206,39 @@ class Order extends Model
     {
         return collect($this->items)->sum('quantity');
     }
+
+    public function isPaidOnline(): bool
+    {
+        return $this->payment_status === 'paid';
+    }
+
+    public function getCodDueAmount(): float
+    {
+        return $this->isPaidOnline() ? 0.0 : (float) ($this->total ?? 0);
+    }
+
+    public function getPaymentMethodLabel(): string
+    {
+        return match (strtolower((string) ($this->payment_method ?? 'cod'))) {
+            'kashier' => 'كاشير (دفع إلكتروني)',
+            'paymob'  => 'باي موب (دفع إلكتروني)',
+            'fawry'   => 'فوري',
+            'online'  => 'دفع إلكتروني',
+            'cod', '' => 'الدفع عند الاستلام',
+            default   => (string) $this->payment_method,
+        };
+    }
+
+    public function getPaymentStatusLabel(): string
+    {
+        if ($this->isPaidOnline()) {
+            return 'مدفوع إلكترونياً';
+        }
+
+        return match (strtolower((string) ($this->payment_status ?? ''))) {
+            'failed' => 'فشل الدفع',
+            'unpaid' => 'بانتظار الدفع',
+            default  => 'تحصيل عند الاستلام',
+        };
+    }
 }

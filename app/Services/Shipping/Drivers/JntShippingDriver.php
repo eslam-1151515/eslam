@@ -135,8 +135,11 @@ class JntShippingDriver implements ShippingProviderInterface
         $pwd = strtoupper(md5($password . 'jadada236t2'));
         $bodyDigest = base64_encode(md5($customerCode . $pwd . $privateKey, true));
 
-        // Build rich remark: product options/specs + real customer notes (excluding WhatsApp logs)
+        // Build rich remark: payment status + product options/specs + real customer notes (excluding WhatsApp logs)
         $remarkParts = [];
+        if ($order->isPaidOnline()) {
+            $remarkParts[] = 'مدفوع إلكترونياً (لا يُحصّل مبلغ عند التسليم)';
+        }
         if (!empty($orderItems)) {
             $itemSpecs = [];
             foreach ($orderItems as $item) {
@@ -198,11 +201,11 @@ class JntShippingDriver implements ShippingProviderInterface
             'txlogisticId'  => $txlogisticId,
             'goodsType'     => 'ITN1',
             'expressType'   => 'EZ',
-            'payType'       => $order->payment_method === 'online' ? 'FREIGHT_PREPAID' : 'PP_PM',
+            'payType'       => 'PP_PM',
             'priceCurrency' => 'EGP',
             'totalQuantity' => 1,
             'weight'        => 1.0,
-            'itemsValue'    => (float) $order->total,
+            'itemsValue'    => $order->getCodDueAmount(),
             'remark'        => $remark,
             'sender'        => [
                 'name'        => $senderName,

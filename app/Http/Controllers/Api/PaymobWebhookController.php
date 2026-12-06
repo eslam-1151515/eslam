@@ -35,7 +35,55 @@ class PaymobWebhookController extends Controller
         $subType = strtolower($sourceData['sub_type'] ?? $sourceData['type'] ?? 'card');
         $transactionId = (string) ($obj['id'] ?? '');
 
-        // Find matching SubscriptionReceipt
+        // Case 1: Store Customer Order (ORDER_{reference}_{orderId})
+        if (preg_match('/ORDER_.+_(\d+)$/i', $specialRef, $storeMatches)) {
+            $storeOrder = \App\Models\Order::find((int) $storeMatches[1]);
+            if ($storeOrder) {
+                $gateway = \App\Models\PaymentGateway::withoutGlobalScopes()
+                    ->where('tenant_id', $storeOrder->tenant_id)
+                    ->where('provider', 'paymob')
+                    ->first();
+
+                $creds = ($gateway && is_array($gateway->credentials)) ? $gateway->credentials : [];
+                $hmacSecret = (string) ($creds['hmac_secret'] ?? \App\Models\Setting::getValue('paymob_hmac_secret', ''));
+                $receivedHmac = (string) ($request->query('hmac') ?? $request->input('hmac') ?? '');
+
+                if ($hmacSecret !== '') {
+                    $hmacOk = (new \App\Services\PaymobService())->verifyHmac($obj, $receivedHmac, $hmacSecret);
+                    if (!$hmacOk) {
+                        \Illuminate\Support\Facades\Log::warning('Paymob Store Order Webhook: Invalid HMAC', [
+                            'order_id'    => $storeOrder->id,
+                            'special_ref' => $specialRef,
+                        ]);
+                        return response()->json(['status' => 'INVALID_HMAC'], 400);
+                    }
+                }
+
+                $isSuccess = filter_var($obj['success'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $isPending = filter_var($obj['pending'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $hasError = filter_var($obj['error_occured'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+                if ($isSuccess && !$isPending && !$hasError) {
+                    $newStatus = in_array($storeOrder->status, ['pending', 'processing'], true)
+                        ? 'confirmed'
+                        : $storeOrder->status;
+
+                    $storeOrder->update([
+                        'payment_status' => 'paid',
+                        'transaction_id' => $transactionId ?: $storeOrder->transaction_id,
+                        'status'         => $newStatus,
+                    ]);
+                } elseif (!$isPending && $storeOrder->payment_status !== 'paid') {
+                    $storeOrder->update([
+                        'payment_status' => 'failed',
+                    ]);
+                }
+
+                return response()->json(['status' => 'STORE_ORDER_PROCESSED'], 200);
+            }
+        }
+
+        // Case 2: Find matching SubscriptionReceipt
         $receipt = null;
 
         // Try extracting reference code or receipt ID from specialRef (e.g. WALLET_123456_48 or 123456)

@@ -139,10 +139,17 @@ class KashierPaymentTest extends TestCase
             'amount'          => '300.00',
             'currency'        => 'EGP',
             'cardBrand'       => 'VISA',
+            'signatureKeys'   => ['amount', 'cardBrand', 'currency', 'merchantOrderId', 'orderId', 'paymentStatus', 'transactionId'],
         ];
+        $sigParts = [];
+        foreach (['amount', 'cardBrand', 'currency', 'merchantOrderId', 'orderId', 'paymentStatus', 'transactionId'] as $k) {
+            $sigParts[] = "{$k}={$payload[$k]}";
+        }
+        $webhookSignature = hash_hmac('sha256', implode('&', $sigParts), '19a348ba-f4b5-4b5b-a998-deb66d1406a9');
 
         // First webhook delivery
-        $response = $this->postJson(route('api.webhooks.kashier'), $payload);
+        $response = $this->withHeaders(['x-kashier-signature' => $webhookSignature])
+            ->postJson(route('api.webhooks.kashier'), $payload);
         $response->assertStatus(200);
         $response->assertJson(['status' => 'PROCESSED']);
 
@@ -159,7 +166,8 @@ class KashierPaymentTest extends TestCase
         ]);
 
         // Duplicate delivery (Idempotency test)
-        $responseDuplicate = $this->postJson(route('api.webhooks.kashier'), $payload);
+        $responseDuplicate = $this->withHeaders(['x-kashier-signature' => $webhookSignature])
+            ->postJson(route('api.webhooks.kashier'), $payload);
         $responseDuplicate->assertStatus(200);
 
         $tenant->refresh();
@@ -194,9 +202,16 @@ class KashierPaymentTest extends TestCase
             'transactionId'   => 'TX_FAILED_001',
             'amount'          => '300.00',
             'currency'        => 'EGP',
+            'signatureKeys'   => ['amount', 'currency', 'merchantOrderId', 'orderId', 'paymentStatus', 'transactionId'],
         ];
+        $sigParts = [];
+        foreach (['amount', 'currency', 'merchantOrderId', 'orderId', 'paymentStatus', 'transactionId'] as $k) {
+            $sigParts[] = "{$k}={$payload[$k]}";
+        }
+        $webhookSignature = hash_hmac('sha256', implode('&', $sigParts), '19a348ba-f4b5-4b5b-a998-deb66d1406a9');
 
-        $response = $this->postJson(route('api.webhooks.kashier'), $payload);
+        $response = $this->withHeaders(['x-kashier-signature' => $webhookSignature])
+            ->postJson(route('api.webhooks.kashier'), $payload);
         $response->assertStatus(200);
 
         $receipt->refresh();

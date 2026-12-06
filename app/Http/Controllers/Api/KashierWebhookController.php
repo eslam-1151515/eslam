@@ -25,63 +25,78 @@ class KashierWebhookController extends Controller
         // Normalize payload: Kashier may wrap payload in 'data' or send directly at root
         $data = isset($payload['data']) && is_array($payload['data']) ? $payload['data'] : $payload;
 
-        $paymentStatus = strtoupper($data['paymentStatus'] ?? $payload['paymentStatus'] ?? '');
-        $merchantOrderId = (string) ($data['merchantOrderId'] ?? $payload['merchantOrderId'] ?? '');
-        $orderId = (string) ($data['orderId'] ?? $payload['orderId'] ?? '');
+        $paymentStatus = strtoupper($data['paymentStatus'] ?? $data['status'] ?? $payload['paymentStatus'] ?? '');
+        $merchantOrderId = (string) ($data['merchantOrderId'] ?? $payload['merchantOrderId'] ?? $data['orderReference'] ?? '');
+        $orderId = (string) ($data['orderId'] ?? $data['kashierOrderId'] ?? $payload['orderId'] ?? '');
         $transactionId = (string) ($data['transactionId'] ?? $payload['transactionId'] ?? '');
         $amount = (float) ($data['amount'] ?? $payload['amount'] ?? 0);
-        $cardBrand = (string) ($data['cardBrand'] ?? $payload['cardBrand'] ?? '');
+        $cardBrand = (string) ($data['cardBrand'] ?? $data['method'] ?? $payload['cardBrand'] ?? '');
         $signature = $data['signature'] ?? $payload['signature'] ?? $request->header('x-kashier-signature') ?? null;
 
-        // Verify signature if provided
-        if (!empty($signature)) {
-            $isValid = $kashierService->verifySignature($data, $signature);
-            if (!$isValid) {
-                $rawBody = $request->getContent();
-                $secretKey = $kashierService->getSecretKey();
-                if (!empty($rawBody) && !empty($secretKey)) {
-                    $rawHmac = hash_hmac('sha256', $rawBody, $secretKey);
-                    if (hash_equals(strtolower($rawHmac), strtolower($signature))) {
-                        $isValid = true;
-                    }
-                }
-            }
+        // Detect store customer order reference early so we verify with the merchant's own Kashier credentials
+        $orderMatches = [];
+        $isStoreOrder = preg_match('/STORE_ORDER[_-](\d+)[_-](\d+)/i', $merchantOrderId, $orderMatches)
+            || preg_match('/STORE_ORDER[_-](\d+)[_-](\d+)/i', $orderId, $orderMatches);
 
-            if (!$isValid) {
-                Log::warning('Kashier Webhook: Invalid signature', [
-                    'signature' => $signature,
-                    'data'      => $data,
-                ]);
-                return response()->json(['status' => 'INVALID_SIGNATURE'], 400);
+        $verifierService = $kashierService;
+        if ($isStoreOrder) {
+            $tenantId = (int) $orderMatches[1];
+            $gateway = \App\Models\PaymentGateway::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('provider', 'kashier')
+                ->first();
+            if ($gateway) {
+                $verifierService = KashierService::forGateway($gateway);
             }
         }
 
+        $rawBody = $request->getContent();
+        if (empty($signature) || !$verifierService->verifyWebhookSignature($payload, $data, $signature, $rawBody)) {
+            Log::warning('Kashier Webhook: Invalid or missing signature', [
+                'signature'       => $signature,
+                'merchantOrderId' => $merchantOrderId,
+                'is_store_order'  => $isStoreOrder,
+                'data'            => $data,
+            ]);
+            return response()->json(['status' => 'INVALID_SIGNATURE'], 400);
+        }
+
         // Case 1: Store Customer Order (STORE_ORDER_{tenantId}_{orderId})
-        $orderMatches = [];
-        if (preg_match('/STORE_ORDER[_-](\d+)[_-](\d+)/i', $merchantOrderId, $orderMatches) || preg_match('/STORE_ORDER[_-](\d+)[_-](\d+)/i', $orderId, $orderMatches)) {
+        if ($isStoreOrder) {
             $storeOrderId = (int) $orderMatches[2];
             $storeOrder = \App\Models\Order::find($storeOrderId);
             if ($storeOrder) {
+                $wasAlreadyPaid = $storeOrder->payment_status === 'paid';
+
                 if (in_array($paymentStatus, ['SUCCESS', 'CAPTURED', 'PAID'])) {
+                    $newStatus = in_array($storeOrder->status, ['pending', 'processing'], true)
+                        ? 'confirmed'
+                        : $storeOrder->status;
+
                     $storeOrder->update([
                         'payment_status' => 'paid',
                         'transaction_id' => $transactionId ?: $storeOrder->transaction_id,
-                        'status'         => 'processing',
+                        'status'         => $newStatus,
                     ]);
 
-                    // Send WhatsApp auto confirmation if enabled
-                    try {
-                        $isAutoConfirmEnabled = (bool) \App\Models\Setting::get('auto_confirm_enabled', false, $storeOrder->tenant_id);
-                        if ($isAutoConfirmEnabled) {
-                            $whatsAppService = new \App\Services\MetaWhatsAppService();
-                            $whatsAppService->sendOrderConfirmation($storeOrder);
+                    // Send WhatsApp auto confirmation once on initial payment
+                    if (!$wasAlreadyPaid) {
+                        try {
+                            $isAutoConfirmEnabled = (bool) \App\Models\Setting::get('auto_confirm_enabled', false, $storeOrder->tenant_id);
+                            if ($isAutoConfirmEnabled) {
+                                $whatsAppService = new \App\Services\MetaWhatsAppService();
+                                $whatsAppService->sendOrderConfirmation($storeOrder);
+                            }
+                        } catch (\Throwable $e) {
+                            Log::warning('WhatsApp auto confirmation failed after Kashier webhook: ' . $e->getMessage());
                         }
-                    } catch (\Throwable $e) {
-                        Log::warning('WhatsApp auto confirmation failed after Kashier webhook: ' . $e->getMessage());
                     }
 
-                    Log::info("Kashier Webhook: Store Order #{$storeOrder->id} marked as PAID.");
-                } else {
+                    Log::info("Kashier Webhook: Store Order #{$storeOrder->id} marked as PAID.", [
+                        'status'         => $newStatus,
+                        'transaction_id' => $transactionId,
+                    ]);
+                } elseif (!$wasAlreadyPaid) {
                     $storeOrder->update([
                         'payment_status' => 'failed',
                     ]);

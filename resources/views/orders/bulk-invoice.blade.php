@@ -310,6 +310,9 @@
                 <div class="invoice-meta">
                     <h2>#{{ $order->reference_number }}</h2>
                     <p>التاريخ: {{ $order->created_at?->format('Y-m-d H:i') }}</p>
+                    <p style="margin-top: 4px; font-weight: bold; color: {{ $order->isPaidOnline() ? '#059669' : '#4b5563' }};">
+                        {{ $order->getPaymentMethodLabel() }} — {{ $order->isPaidOnline() ? '✅ مدفوع إلكترونياً' : $order->getPaymentStatusLabel() }}
+                    </p>
                     @if ($order->shipment)
                         <p style="color: #059669; font-weight: bold; margin-top: 4px;">
                             {{ strtoupper($order->shipment->provider) }}: {{ $order->shipment->tracking_number }}
@@ -400,8 +403,12 @@
                         </div>
                     @endif
                     <div class="summary-line total">
-                        <span>الإجمالي المطلوب:</span>
+                        <span>إجمالي الفاتورة:</span>
                         <span style="color: #4f46e5;">{{ number_format($order->total ?? 0, 2) }} ج.م</span>
+                    </div>
+                    <div class="summary-line" style="margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-weight: bold; {{ $order->isPaidOnline() ? 'background: #ecfdf5; color: #065f46;' : 'background: #f9fafb; color: #111827;' }}">
+                        <span>المطلوب تحصيله من العميل:</span>
+                        <span>{{ $order->isPaidOnline() ? '0.00 ج.م (مدفوع إلكترونياً)' : number_format($order->getCodDueAmount(), 2) . ' ج.م' }}</span>
                     </div>
                 </div>
             </div>
