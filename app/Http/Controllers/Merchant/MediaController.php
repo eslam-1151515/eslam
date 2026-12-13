@@ -133,8 +133,14 @@ class MediaController extends Controller
         $extension = pathinfo($path, PATHINFO_EXTENSION);
         $filename = basename($path);
 
+        $resolvedUrl = asset('storage/' . $path);
+        $baseName = basename(str_replace('\\', '/', $path));
+        if (!$exists && str_starts_with($baseName, 'default_banner_') && file_exists(public_path('images/default_banners/' . $baseName))) {
+            $resolvedUrl = asset('images/default_banners/' . $baseName);
+        }
+
         return [
-            'url' => asset('storage/' . $path),
+            'url' => $resolvedUrl,
             'path' => $path,
             'size' => $size,
             'size_bytes' => $sizeBytes,
@@ -177,8 +183,8 @@ class MediaController extends Controller
         $modelId = $validated['model_id'];
         $field = $validated['field'];
 
-        // 1. حذف الملف من الـ Storage إذا كان موجوداً
-        if (Storage::disk('public')->exists($path)) {
+        // 1. حذف الملف من الـ Storage فقط إذا لم يكن صورة افتراضية مشتركة
+        if (!Banner::isProtectedDefaultPath($path) && Storage::disk('public')->exists($path)) {
             Storage::disk('public')->delete($path);
         }
 
@@ -201,7 +207,7 @@ class MediaController extends Controller
             case 'Banner':
                 $banner = Banner::find($modelId);
                 if ($banner && $banner->image_path === $path) {
-                    $banner->update([$field => null]);
+                    $banner->delete();
                 }
                 break;
 

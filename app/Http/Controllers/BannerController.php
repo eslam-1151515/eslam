@@ -66,10 +66,8 @@ class BannerController extends Controller
         ]);
 
         if ($request->hasFile('image')) {
-            // حذف الصورة القديمة
-            if ($banner->image_path && Storage::disk('public')->exists($banner->image_path)) {
-                Storage::disk('public')->delete($banner->image_path);
-            }
+            // حذف الصورة القديمة (مع حماية الصور الافتراضية المشتركة)
+            Banner::deleteStoredFileIfNotProtected($banner->image_path);
             $path = $request->file('image')->store('banners', 'public');
             $validated['image_path'] = $path;
         }
@@ -98,9 +96,7 @@ class BannerController extends Controller
      */
     public function destroy(Banner $banner)
     {
-        if ($banner->image_path && Storage::disk('public')->exists($banner->image_path)) {
-            Storage::disk('public')->delete($banner->image_path);
-        }
+        Banner::deleteStoredFileIfNotProtected($banner->image_path);
 
         $banner->delete();
 

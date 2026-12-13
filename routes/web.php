@@ -788,7 +788,7 @@ Route::prefix('admin')->group(function () {
                 return [
                     'id'        => $banner->id,
                     'title'     => $banner->title,
-                    'image_url' => $banner->image_path ? asset('storage/' . $banner->image_path) : null,
+                    'image_url' => $banner->resolveImageUrl(),
                     'link'      => $banner->link,
                     'order'     => $banner->order
                 ];
