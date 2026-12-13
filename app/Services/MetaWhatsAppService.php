@@ -109,18 +109,36 @@ class MetaWhatsAppService
 
     /**
      * Standardize phone number for WhatsApp (E.164 without leading +)
-     * e.g. 01012345678 -> 201012345678
+     * e.g. EG: 01012345678 -> 201012345678, SA: 0501234567 -> 966501234567
      */
-    public function formatPhoneNumber(string $phone): string
+    public function formatPhoneNumber(string $phone, string $countryCode = 'EG'): string
     {
         $cleaned = preg_replace('/[^0-9]/', '', $phone);
-        
-        // If Egyptian number starting with 01
+        $countryCode = strtoupper($countryCode);
+
+        // Remove leading 00 international prefix if present
+        if (str_starts_with($cleaned, '00')) {
+            $cleaned = substr($cleaned, 2);
+        }
+
+        // Saudi Arabia (+966)
+        if ($countryCode === 'SA' || preg_match('/^(?:966|0)?5[0-9]{8}$/', $cleaned)) {
+            if (preg_match('/^9665[0-9]{8}$/', $cleaned)) {
+                return $cleaned;
+            }
+            if (preg_match('/^05[0-9]{8}$/', $cleaned)) {
+                return '966' . substr($cleaned, 1);
+            }
+            if (preg_match('/^5[0-9]{8}$/', $cleaned)) {
+                return '966' . $cleaned;
+            }
+        }
+
+        // Egypt (+20)
         if (preg_match('/^01[0-9]{9}$/', $cleaned)) {
             return '2' . $cleaned;
         }
-        
-        // If already starts with 20
+
         if (preg_match('/^201[0-9]{9}$/', $cleaned)) {
             return $cleaned;
         }
@@ -133,7 +151,9 @@ class MetaWhatsAppService
      */
     public function sendOrderConfirmation(Order $order): array
     {
-        $recipientPhone = $this->formatPhoneNumber($order->customer_phone);
+        $tenant = $order->tenant_id ? \App\Models\Tenant::find($order->tenant_id) : null;
+        $countryCode = strtoupper((string) ($tenant?->country_code ?? 'EG'));
+        $recipientPhone = $this->formatPhoneNumber((string) $order->customer_phone, $countryCode);
 
         if (empty($recipientPhone) || strlen($recipientPhone) < 10) {
             $order->update([
@@ -148,19 +168,25 @@ class MetaWhatsAppService
             ];
         }
 
-        // التحقق من رصيد المحفظة لإرسال رسالة الواتساب (يعمل بالرصيد الافتتاحي 100 ج أو أي رصيد بالمحفظة)
-        $tenant = \App\Models\Tenant::find($order->tenant_id);
+        $currencyService = app(CurrencyService::class);
+        $orderCurrency = $currencyService->normalizeCurrency($order->currency ?? $tenant?->base_currency ?? 'EGP');
+        $messageCost = ($tenant && $tenant->wallet_currency === 'USD')
+            ? (float) Setting::getGlobal('meta_cost_per_order_usd', 0.03)
+            : $this->costPerOrder;
+
+        // التحقق من رصيد المحفظة لإرسال رسالة الواتساب
         if ($tenant) {
-            if (($tenant->wallet_balance ?? 0) < $this->costPerOrder) {
+            if (($tenant->wallet_balance ?? 0) < $messageCost) {
+                $walletCurrLabel = $currencyService->getSymbol($tenant->wallet_currency ?? 'EGP');
                 $order->update([
                     'whatsapp_status' => 'failed',
-                    'notes' => trim(($order->notes ? $order->notes . "\n" : '') . '⚠️ [واتساب] رصيد المحفظة غير كافٍ لإرسال رسالة التأكيد (تكلفة الرسالة 1 ج.م، يرجى شحن المحفظة).'),
+                    'notes' => trim(($order->notes ? $order->notes . "\n" : '') . "⚠️ [واتساب] رصيد المحفظة غير كافٍ لإرسال رسالة التأكيد (تكلفة الرسالة {$messageCost} {$walletCurrLabel}، يرجى شحن المحفظة)."),
                 ]);
 
                 return [
                     'success' => false,
                     'status'  => 'insufficient_balance',
-                    'error'   => 'رصيد المحفظة غير كافٍ لإرسال رسالة التأكيد (تكلفة الرسالة 1 ج.م).',
+                    'error'   => "رصيد المحفظة غير كافٍ لإرسال رسالة التأكيد (تكلفة الرسالة {$messageCost} {$walletCurrLabel}).",
                 ];
             }
         }
@@ -198,7 +224,7 @@ class MetaWhatsAppService
                 }
 
                 $variantStr = !empty($variantDetails) ? ' [' . implode(' - ', array_unique($variantDetails)) . ']' : '';
-                $itemsList[] = "{$name}{$variantStr} (عدد: {$qty}) - " . number_format($price * $qty) . " ج.م";
+                $itemsList[] = "{$name}{$variantStr} (عدد: {$qty}) - " . $currencyService->format((float) ($price * $qty), $orderCurrency);
             }
         }
         $itemsText = !empty($itemsList) ? implode(' | ', $itemsList) : 'تفاصيل الطلب';
@@ -209,8 +235,8 @@ class MetaWhatsAppService
         $cleanItems = preg_replace('/\s+/', ' ', trim(preg_replace('/[\r\n\t]+/', ' ', $itemsText)));
         $cleanGov = preg_replace('/\s+/', ' ', trim(preg_replace('/[\r\n\t]+/', ' ', (string) ($order->governorate ?: 'غير محدد'))));
         $cleanAddress = preg_replace('/\s+/', ' ', trim(preg_replace('/[\r\n\t]+/', ' ', (string) ($order->customer_address ?: 'العنوان مسجل لدى المتجر'))));
-        $cleanShipping = (string) number_format((float) ($order->shipping_cost ?: 0)) . ' ج.م (' . $cleanGov . ')';
-        $cleanTotal = (string) number_format((float) ($order->total ?: 0)) . ' ج.م';
+        $cleanShipping = $currencyService->format((float) ($order->shipping_cost ?: 0), $orderCurrency) . ' (' . $cleanGov . ')';
+        $cleanTotal = $currencyService->format((float) ($order->total ?: 0), $orderCurrency);
 
         // Check if in Test/Simulated Mode
         if (!$this->isConfigured()) {
@@ -417,17 +443,25 @@ class MetaWhatsAppService
     protected function chargeTenantForWhatsApp(Order $order): void
     {
         try {
-            if (!$order->tenant_id || $this->costPerOrder <= 0) {
+            if (!$order->tenant_id) {
                 return;
             }
 
             $tenant = \App\Models\Tenant::find($order->tenant_id);
             if ($tenant) {
-                $tenant->decrement('wallet_balance', (int) $this->costPerOrder);
+                $chargeAmount = ($tenant->wallet_currency === 'USD')
+                    ? (float) Setting::getGlobal('meta_cost_per_order_usd', 0.03)
+                    : $this->costPerOrder;
+
+                if ($chargeAmount <= 0) {
+                    return;
+                }
+
+                $tenant->decrement('wallet_balance', $chargeAmount);
 
                 \App\Models\WalletTransaction::create([
                     'tenant_id'   => $tenant->id,
-                    'amount'      => $this->costPerOrder,
+                    'amount'      => $chargeAmount,
                     'type'        => 'debit',
                     'description' => "رسوم إرسال رسالة تأكيد واتساب للطلب #{$order->reference_number}",
                     'created_by'  => null,

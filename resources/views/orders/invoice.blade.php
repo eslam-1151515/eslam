@@ -214,6 +214,11 @@
     <button class="print-button no-print" onclick="window.print()">🖨️ طباعة الفاتورة</button>
     
     <div class="invoice-container">
+        @php
+            $curr = $order->currency ?? ($tenant->base_currency ?? 'EGP');
+            $fmt = fn($val) => isset($currencyService) ? $currencyService->format((float)$val, $curr) : (number_format((float)$val, $curr === 'USD' ? 2 : 0) . ' ' . $curr);
+            $isTaxInvoice = ($tenant->vat_enabled ?? false) || ((float)($order->vat_amount ?? 0) > 0);
+        @endphp
         <!-- Invoice Header -->
         <div class="invoice-header">
             <div class="company-info">
@@ -222,12 +227,21 @@
                 @if(!empty($storePhone))
                 <p>الهاتف: {{ $storePhone }}</p>
                 @endif
+                @if(!empty($tenant->vat_number))
+                <p style="font-weight: bold; color: #065f46; margin-top: 4px;">الرقم الضريبي: <span dir="ltr">{{ $tenant->vat_number }}</span></p>
+                @endif
             </div>
             <div class="invoice-title">
-                <h2>فاتورة</h2>
+                <h2>{{ $isTaxInvoice ? 'فاتورة ضريبية مبسطة' : 'فاتورة' }}</h2>
                 <p style="color: #6b7280; font-size: 14px;">
                     تاريخ الإصدار: {{ \Carbon\Carbon::parse($order->created_at)->format('Y/m/d h:i A') }}
                 </p>
+                @if(!empty($zatcaQrPayload) && ($isTaxInvoice || ($tenant->country_code ?? '') === 'SA'))
+                <div style="margin-top: 10px; display: inline-block; padding: 6px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff;" data-zatca-tlv="{{ $zatcaQrPayload }}">
+                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={{ urlencode($zatcaQrPayload) }}" alt="ZATCA QR Code" width="110" height="110" style="display: block;" />
+                    <div style="font-size: 10px; color: #6b7280; margin-top: 4px;">رمز الاستجابة السريعة (ZATCA)</div>
+                </div>
+                @endif
             </div>
         </div>
 
@@ -318,8 +332,8 @@
                         @endif
                     </td>
                     <td>{{ $qty }}</td>
-                    <td>{{ number_format($price, 0) }}</td>
-                    <td>{{ number_format($price * $qty, 0) }}</td>
+                    <td>{{ $fmt($price) }}</td>
+                    <td>{{ $fmt($price * $qty) }}</td>
                 </tr>
                 @endforeach
             </tbody>
@@ -329,12 +343,12 @@
         <div class="totals-section">
             <div class="total-row">
                 <span>المجموع الفرعي:</span>
-                <span>{{ number_format($order->subtotal ?? ($order->total - $order->shipping_cost), 0) }} ج.م</span>
+                <span>{{ $fmt($order->subtotal ?? ($order->total - $order->shipping_cost)) }}</span>
             </div>
             @if(isset($order->discount) && $order->discount > 0)
             <div class="total-row" style="color: #16a34a; font-weight: bold;">
                 <span>خصم الكوبون @if(!empty($order->coupon_code)) ({{ $order->coupon_code }}) @endif:</span>
-                <span>-{{ number_format($order->discount, 0) }} ج.م</span>
+                <span>-{{ $fmt($order->discount) }}</span>
             </div>
             @endif
             <div class="total-row">
@@ -343,23 +357,35 @@
                     @if(($order->shipping_cost ?? 0) == 0)
                         مجاني
                     @else
-                        {{ number_format($order->shipping_cost, 0) }} ج.م
+                        {{ $fmt($order->shipping_cost) }}
                     @endif
                 </span>
             </div>
+            @if((float)($order->vat_amount ?? 0) > 0)
+            <div class="total-row" style="color: #065f46; font-weight: bold;">
+                <span>ضريبة القيمة المضافة ({{ number_format((float)($order->vat_rate ?? 15), 0) }}%):</span>
+                <span>{{ $fmt($order->vat_amount) }}</span>
+            </div>
+            @endif
             <div class="total-row final">
                 <span>المجموع الكلي:</span>
-                <span>{{ number_format($order->total, 0) }} ج.م</span>
+                <span>{{ $fmt($order->total) }}</span>
             </div>
+            @if(!empty($order->base_currency) && $order->base_currency !== $curr && $order->base_total !== null)
+            <div class="total-row" style="font-size: 12px; color: #6b7280;">
+                <span>المعادل بعملة المتجر ({{ $order->base_currency }}):</span>
+                <span>{{ isset($currencyService) ? $currencyService->format((float)$order->base_total, $order->base_currency) : ($order->base_total . ' ' . $order->base_currency) }}</span>
+            </div>
+            @endif
             @if($order->isPaidOnline())
             <div class="total-row" style="margin-top: 8px; padding: 10px 12px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; color: #065f46; font-weight: bold;">
                 <span>المبلغ المطلوب تحصيله عند الاستلام:</span>
-                <span>0 ج.م (تم الدفع إلكترونياً)</span>
+                <span>0 (تم الدفع إلكترونياً)</span>
             </div>
             @else
             <div class="total-row" style="margin-top: 8px; font-weight: bold; color: #374151;">
                 <span>المطلوب تحصيله عند الاستلام:</span>
-                <span>{{ number_format($order->getCodDueAmount(), 0) }} ج.م</span>
+                <span>{{ $fmt($order->getCodDueAmount()) }}</span>
             </div>
             @endif
         </div>

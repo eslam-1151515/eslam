@@ -4,6 +4,7 @@ import { Head, useForm, usePage, router } from '@inertiajs/react';
 
 export default function WalletIndex({
     wallet_balance,
+    wallet_currency = 'EGP',
     paymentInfo,
     depositRequests,
     transactions,
@@ -13,6 +14,17 @@ export default function WalletIndex({
     policyLinks = {}
 }) {
     const { flash } = usePage().props;
+    const isUsd = wallet_currency === 'USD';
+    const currSymbol = isUsd ? 'USD ($)' : 'ج.م';
+    const shortCurr = isUsd ? '$' : 'ج.م';
+    const minDeposit = paymentInfo?.min_deposit ?? (isUsd ? 10 : 300);
+    const quickAmounts = isUsd ? [10, 25, 50, 100] : [300, 600, 1000, 2000];
+    const formatWalletAmount = (val) => {
+        const num = Number(val || 0);
+        return isUsd
+            ? num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : Math.round(num).toLocaleString('en-US');
+    };
 
     const isInstantConfigured = is_kashier_configured || is_paymob_configured;
     const [activeTab, setActiveTab] = useState('deposit'); // deposit, history
@@ -24,7 +36,7 @@ export default function WalletIndex({
     const refundUrl = policyLinks?.refund || '/refund-policy';
 
     // Manual Form State
-    const [manualQuickAmount, setManualQuickAmount] = useState(300);
+    const [manualQuickAmount, setManualQuickAmount] = useState(minDeposit);
     const [copiedVodafone, setCopiedVodafone] = useState(false);
     const [copiedInstapay, setCopiedInstapay] = useState(false);
     const [copiedCodeId, setCopiedCodeId] = useState(null);
@@ -32,16 +44,16 @@ export default function WalletIndex({
     const [viewingReceipt, setViewingReceipt] = useState(null);
 
     const manualForm = useForm({
-        amount: 300,
+        amount: minDeposit,
         payment_method: 'vodafone_cash',
         payment_reference: '',
         receipt: null,
     });
 
     // Instant (Paymob) Form State
-    const [instantQuickAmount, setInstantQuickAmount] = useState(300);
+    const [instantQuickAmount, setInstantQuickAmount] = useState(minDeposit);
     const instantForm = useForm({
-        amount: 300,
+        amount: minDeposit,
         method_type: 'card', // 'card' or 'wallet'
         wallet_phone: '',
     });
@@ -179,9 +191,9 @@ export default function WalletIndex({
                             <span className="text-xs text-indigo-200 font-semibold mb-1">الرصيد الحالي بالمحفظة</span>
                             <div className="flex items-baseline gap-1.5">
                                 <span className="text-3xl font-black text-emerald-400 font-mono" dir="ltr">
-                                    {Math.round(Number(wallet_balance)).toLocaleString('en-US')}
+                                    {formatWalletAmount(wallet_balance)}
                                 </span>
-                                <span className="text-sm font-bold text-emerald-300">ج.م</span>
+                                <span className="text-sm font-bold text-emerald-300">{currSymbol}</span>
                             </div>
                         </div>
                     </div>
@@ -304,7 +316,7 @@ export default function WalletIndex({
                                             </div>
                                         </div>
                                         <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                                            الحد الأدنى: 300 ج.م
+                                            الحد الأدنى: {minDeposit} {shortCurr}
                                         </span>
                                     </div>
 
@@ -313,7 +325,7 @@ export default function WalletIndex({
                                         <div className="space-y-2">
                                             <label className="block text-xs font-bold text-gray-700">اختر المبلغ المراد شحنه:</label>
                                             <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                                                {[300, 600, 1000, 2000].map((amt) => (
+                                                {quickAmounts.map((amt) => (
                                                     <button
                                                         key={amt}
                                                         type="button"
@@ -324,7 +336,7 @@ export default function WalletIndex({
                                                                 : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
                                                         }`}
                                                     >
-                                                        {amt} ج.م
+                                                        {isUsd ? `$${amt}` : `${amt} ج.م`}
                                                     </button>
                                                 ))}
                                                 <button
@@ -344,19 +356,19 @@ export default function WalletIndex({
                                         {/* Amount input */}
                                         <div>
                                             <label className="block text-xs font-bold text-gray-700 mb-1">
-                                                مبلغ الشحن (جنيه مصري):
+                                                مبلغ الشحن ({isUsd ? 'دولار أمريكي USD' : 'جنيه مصري'}):
                                             </label>
                                             <input
                                                 type="number"
-                                                min="300"
-                                                step="1"
+                                                min={minDeposit}
+                                                step={isUsd ? '0.01' : '1'}
                                                 required
                                                 value={instantForm.data.amount}
                                                 onChange={(e) => {
                                                     instantForm.setData('amount', e.target.value);
                                                     setInstantQuickAmount(Number(e.target.value) || 'custom');
                                                 }}
-                                                placeholder="أدخل المبلغ (300 كحد أدنى)"
+                                                placeholder={`أدخل المبلغ (${minDeposit} ${shortCurr} كحد أدنى)`}
                                                 className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                                             />
                                             {instantForm.errors.amount && (
@@ -614,7 +626,7 @@ export default function WalletIndex({
                                                 <span>تقديم طلب شحن يدوي</span>
                                             </span>
                                             <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full">
-                                                الحد الأدنى: 300 ج.م
+                                                الحد الأدنى: {minDeposit} {shortCurr}
                                             </span>
                                         </h3>
 
@@ -622,7 +634,7 @@ export default function WalletIndex({
                                         <div className="space-y-2">
                                             <label className="block text-xs font-bold text-gray-700">اختر مبلغ الشحن السريع:</label>
                                             <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                                                {[300, 600, 1000, 2000].map((amt) => (
+                                                {quickAmounts.map((amt) => (
                                                     <button
                                                         key={amt}
                                                         type="button"
@@ -633,7 +645,7 @@ export default function WalletIndex({
                                                                 : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
                                                         }`}
                                                     >
-                                                        {amt} ج.م
+                                                        {isUsd ? `$${amt}` : `${amt} ج.م`}
                                                     </button>
                                                 ))}
                                                 <button
@@ -653,16 +665,16 @@ export default function WalletIndex({
                                         {/* Custom Amount Input */}
                                         <div>
                                             <label className="block text-xs font-bold text-gray-700 mb-1">
-                                                مبلغ الشحن (جنيه مصري):
+                                                مبلغ الشحن ({isUsd ? 'دولار أمريكي USD' : 'جنيه مصري'}):
                                             </label>
                                             <input
                                                 type="number"
-                                                min="300"
-                                                step="1"
+                                                min={minDeposit}
+                                                step={isUsd ? '0.01' : '1'}
                                                 required
                                                 value={manualForm.data.amount}
                                                 onChange={(e) => manualForm.setData('amount', e.target.value)}
-                                                placeholder="أدخل مبلغ الشحن (300 كحد أدنى)"
+                                                placeholder={`أدخل مبلغ الشحن (${minDeposit} ${shortCurr} كحد أدنى)`}
                                                 className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm font-semibold focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                                             />
                                             {manualForm.errors.amount && (
@@ -823,7 +835,7 @@ export default function WalletIndex({
                                                         </div>
                                                     </td>
                                                     <td className="px-4 py-3.5 font-extrabold text-gray-900 text-sm whitespace-nowrap">
-                                                        {Math.round(req.amount).toLocaleString('en-US')} ج.م
+                                                        {formatWalletAmount(req.amount)} {shortCurr}
                                                     </td>
                                                     <td className="px-4 py-3.5 whitespace-nowrap">
                                                         {getPaymentMethodBadge(req.payment_method)}
@@ -923,7 +935,7 @@ export default function WalletIndex({
                                                         )}
                                                     </td>
                                                     <td className={`px-4 py-3.5 font-mono font-extrabold text-sm whitespace-nowrap ${tx.type === 'credit' ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                                        {tx.type === 'credit' ? '+' : '-'}{Math.round(tx.amount).toLocaleString('en-US')} ج.م
+                                                        {tx.type === 'credit' ? '+' : '-'}{formatWalletAmount(tx.amount)} {shortCurr}
                                                     </td>
                                                     <td className="px-4 py-3.5 font-semibold text-gray-800">{tx.description || '-'}</td>
                                                     <td className="px-4 py-3.5 text-gray-600 whitespace-nowrap">

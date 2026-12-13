@@ -327,8 +327,19 @@
                     اختر الخطة المناسبة لحجم تجارتك
                 </h2>
                 <p class="text-base text-slate-600 font-medium">
-                    بدون أي رسوم خفية أو عمولات، كل أرباح مبيعاتك تعود إليك بنسبة 100%.
+                    بدون أي رسوم خفية أو عمولات، كل أرباح مبيعاتك تعود إليك بنسبة 100% — جاهز للسوق السعودي والمصري (مدى، أبل باي، تمارا، تابي، سمسا، أرامكس).
                 </p>
+                <!-- Currency Switcher (USD / EGP) -->
+                <div class="pt-3 flex justify-center">
+                    <div class="inline-flex items-center p-1 rounded-xl bg-white border border-slate-200 shadow-xs">
+                        <button type="button" id="btn-curr-usd" onclick="setPlatformPricingCurrency('USD')" class="px-4 py-1.5 rounded-lg text-xs font-bold transition-all">
+                            🇺🇸 بالدولار ($)
+                        </button>
+                        <button type="button" id="btn-curr-egp" onclick="setPlatformPricingCurrency('EGP')" class="px-4 py-1.5 rounded-lg text-xs font-bold transition-all">
+                            🇪🇬 بالجنيه (ج.م)
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-stretch">
@@ -336,20 +347,20 @@
                 <!-- Plan 1: Free Trial -->
                 <div class="bg-white rounded-3xl p-8 border border-slate-200 shadow-sm flex flex-col justify-between space-y-6">
                     <div class="space-y-4">
-                        <div class="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">
+                        <div class="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold" data-curr-egp="🎁 100 ج.م رصيد هدية ترحيبية" data-curr-usd="🎁 $2 رصيد هدية ترحيبية">
                             🎁 100 ج.م رصيد هدية ترحيبية
                         </div>
                         <h3 class="text-2xl font-black text-slate-900">الباقة التجريبية المجانية</h3>
                         <div class="flex items-baseline gap-1 font-mono">
-                            <span class="text-4xl font-black text-slate-900">0</span>
-                            <span class="text-sm font-bold text-slate-500">ج.م / رصيد افتتاحي</span>
+                            <span class="text-4xl font-black text-slate-900" data-curr-egp="0" data-curr-usd="$0">0</span>
+                            <span class="text-sm font-bold text-slate-500" data-curr-egp="ج.م / رصيد افتتاحي" data-curr-usd="/ رصيد افتتاحي">ج.م / رصيد افتتاحي</span>
                         </div>
-                        <p class="text-xs text-slate-500">
+                        <p class="text-xs text-slate-500" data-curr-egp="احصل على 100 ج.م رصيد هدية مجانية في محفظتك ترحيباً بك لتجربة واستقبال أول 50 أوردر مجاناً بدون أي بطاقة ائتمانية، مدة مفتوحة بدون أي قيود." data-curr-usd="احصل على $2 رصيد هدية مجانية في محفظتك ترحيباً بك لتجربة واستقبال أول 50 أوردر مجاناً بدون أي بطاقة ائتمانية، مدة مفتوحة بدون أي قيود.">
                             احصل على 100 ج.م رصيد هدية مجانية في محفظتك ترحيباً بك لتجربة واستقبال أول 50 أوردر مجاناً بدون أي بطاقة ائتمانية، مدة مفتوحة بدون أي قيود.
                         </p>
 
                         <div class="pt-4 border-t border-slate-100 space-y-2.5 text-sm text-slate-700 font-semibold">
-                            <div class="flex items-center gap-2 text-emerald-700 font-bold"><i class="fa-solid fa-gift text-emerald-500"></i> 100 ج.م رصيد هدية في محفظتك فوراً</div>
+                            <div class="flex items-center gap-2 text-emerald-700 font-bold"><i class="fa-solid fa-gift text-emerald-500"></i> <span data-curr-egp="100 ج.م رصيد هدية في محفظتك فوراً" data-curr-usd="$2 رصيد هدية في محفظتك فوراً">100 ج.م رصيد هدية في محفظتك فوراً</span></div>
                             <div class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-500"></i> متجر إلكتروني سريع ومتكامل</div>
                             <div class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-500"></i> لوحة تحكم عربية سهلة</div>
                             <div class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-500"></i> تجربة فتح ومعاينة الطلبات مجاناً</div>
@@ -377,10 +388,10 @@
                         </div>
                         <h3 class="text-2xl font-black text-slate-900">باقة الدفع لكل أوردر</h3>
                         <div class="flex items-baseline gap-1 font-mono">
-                            <span class="text-4xl font-black text-brand-600">2</span>
-                            <span class="text-sm font-bold text-slate-500">ج.م / لكل أوردر مفتوح</span>
+                            <span class="text-4xl font-black text-brand-600" data-curr-egp="2" data-curr-usd="$0.04">2</span>
+                            <span class="text-sm font-bold text-slate-500" data-curr-egp="ج.م / لكل أوردر مفتوح" data-curr-usd="/ لكل أوردر مفتوح">ج.م / لكل أوردر مفتوح</span>
                         </div>
-                        <p class="text-xs text-slate-500">
+                        <p class="text-xs text-slate-500" data-curr-egp="بدون أي اشتراك شهري ثابت! اشحن محفظتك بالبطاقة البنكية أو مدى أو أبل باي أو فودافون كاش وإنستاباي وادفع فقط عند معاينة الأوردر." data-curr-usd="بدون أي اشتراك شهري ثابت! اشحن محفظتك بـ مدى، أبل باي، فيزا، ماستركارد وادفع فقط عند معاينة الأوردر.">
                             بدون أي اشتراك شهري ثابت! اشحن محفظتك بالبطاقة البنكية أو المحافظ الإلكترونية أو فودافون كاش وإنستاباي وادفع فقط عند معاينة الأوردر.
                         </p>
 
@@ -409,10 +420,10 @@
                         </div>
                         <h3 class="text-2xl font-black text-slate-900">الاشتراك الشهري الشامل</h3>
                         <div class="flex items-baseline gap-2 font-mono">
-                            <span class="text-4xl font-black text-slate-900">4,000</span>
-                            <span class="text-sm font-bold text-slate-500">ج.م / شهرياً</span>
+                            <span class="text-4xl font-black text-slate-900" data-curr-egp="4,000" data-curr-usd="$80">4,000</span>
+                            <span class="text-sm font-bold text-slate-500" data-curr-egp="ج.م / شهرياً" data-curr-usd="/ شهرياً">ج.م / شهرياً</span>
                         </div>
-                        <p class="text-xs text-slate-500">
+                        <p class="text-xs text-slate-500" data-curr-egp="اشتراك 4000 ج.م شهرياً مع فتح وإدارة غير محدودة لكافة الأوردرات والمنتجات و0% عمولة، مع ميزة الأوتوكونفرم بـ 1ج للرسالة من المحفظة." data-curr-usd="اشتراك $80 شهرياً مع فتح وإدارة غير محدودة لكافة الأوردرات والمنتجات و0% عمولة، مع ميزة الأوتوكونفرم من المحفظة.">
                             اشتراك 4000 ج.م شهرياً مع فتح وإدارة غير محدودة لكافة الأوردرات والمنتجات و0% عمولة، مع ميزة الأوتوكونفرم بـ 1ج للرسالة من المحفظة.
                         </p>
 
@@ -427,7 +438,7 @@
                     </div>
 
                     <a href="{{ Route::has('register') ? route('register') : url('/register') }}" 
-                       class="w-full py-3.5 rounded-xl text-center font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 transition-all">
+                       class="w-full py-3.5 rounded-xl text-center font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 transition-all" data-curr-egp="اشترك في الباقة الشهرية (4,000ج)" data-curr-usd="اشترك في الباقة الشهرية ($80)">
                         اشترك في الباقة الشهرية (4,000ج)
                     </a>
                 </div>
@@ -436,10 +447,27 @@
 
             <!-- Legal & Payment Transparency Note under Pricing -->
             <div class="mt-10 p-5 rounded-2xl bg-white border border-slate-200 text-center space-y-2 max-w-4xl mx-auto shadow-xs">
-                <p class="text-xs sm:text-sm text-slate-600 font-semibold leading-relaxed">
+                <p class="text-xs sm:text-sm text-slate-600 font-semibold leading-relaxed" data-curr-egp="جميع الأسعار بالجنيه المصري (EGP) أو ما يعادلها بالدولار الأمريكي (USD). مبالغ شحن المحفظة والباقات المفعّلة غير قابلة للاسترجاع النقدي بعد إضافتها، ولكن يظل متجرك شغالاً معك ويستمر رصيدك متاحاً بدون انتهاء صلاحية وفق الباقة المختارة." data-curr-usd="جميع الأسعار بالدولار الأمريكي (USD) للتجار خارج مصر وبالجنيه المصري (EGP) داخل مصر. مبالغ شحن المحفظة والباقات المفعّلة غير قابلة للاسترجاع النقدي بعد إضافتها، ولكن يظل متجرك شغالاً معك ويستمر رصيدك متاحاً بدون انتهاء صلاحية وفق الباقة المختارة.">
                     <i class="fa-solid fa-shield-check text-emerald-600 ml-1"></i>
                     جميع الأسعار بالجنيه المصري (EGP). مبالغ شحن المحفظة والباقات المفعّلة غير قابلة للاسترجاع النقدي بعد إضافتها، ولكن يظل متجرك شغالاً معك ويستمر رصيدك متاحاً بدون انتهاء صلاحية وفق الباقة المختارة.
                 </p>
+                <script>
+                    function setPlatformPricingCurrency(curr) {
+                        const isUsd = curr === 'USD';
+                        const btnUsd = document.getElementById('btn-curr-usd');
+                        const btnEgp = document.getElementById('btn-curr-egp');
+                        if (btnUsd && btnEgp) {
+                            btnUsd.className = 'px-4 py-1.5 rounded-lg text-xs font-bold transition-all ' + (isUsd ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900');
+                            btnEgp.className = 'px-4 py-1.5 rounded-lg text-xs font-bold transition-all ' + (!isUsd ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900');
+                        }
+                        document.querySelectorAll('[data-curr-usd]').forEach(el => {
+                            el.textContent = isUsd ? el.getAttribute('data-curr-usd') : el.getAttribute('data-curr-egp');
+                        });
+                    }
+                    document.addEventListener('DOMContentLoaded', function() {
+                        setPlatformPricingCurrency(@json($pricingCurrency ?? 'EGP'));
+                    });
+                </script>
                 <div class="flex flex-wrap items-center justify-center gap-4 text-xs font-bold text-brand-600 pt-1">
                     <a href="{{ route('main.terms') }}" class="hover:underline flex items-center gap-1"><i class="fa-solid fa-file-contract text-amber-500"></i> الشروط والأحكام</a>
                     <span class="text-slate-300">•</span>

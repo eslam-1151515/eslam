@@ -65,6 +65,48 @@ class ShippingGatewaysController extends Controller
                     ? ($gateways['jnt']->credentials['customer_code'] ?? $gateways['jnt']->credentials['account_email'] ?? null) 
                     : null,
             ],
+            [
+                'id' => 'smsa',
+                'name' => 'سمسا إكسبرس (SMSA)',
+                'logo' => '/images/shipping/smsa.svg',
+                'description' => 'شركة الشحن الأولى في المملكة العربية السعودية لتوصيل الطرود لجميع مدن ومناطق المملكة.',
+                'website_url' => 'https://www.smsaexpress.com/',
+                'pricing_url' => 'https://www.smsaexpress.com/sa/ar/trackingdetails',
+                'connect_type' => 'saudi_api',
+                'is_active' => isset($gateways['smsa']) ? (bool)$gateways['smsa']->is_active : false,
+                'mode' => $gateways['smsa']->settings['mode'] ?? 'sandbox',
+                'connected_account' => (isset($gateways['smsa']) && $gateways['smsa']->is_active)
+                    ? ($maskSecret($gateways['smsa']->credentials['api_key'] ?? null) ?: 'Sandbox (تجريبي)')
+                    : null,
+            ],
+            [
+                'id' => 'redbox',
+                'name' => 'رد بوكس (RedBox)',
+                'logo' => '/images/shipping/redbox.svg',
+                'description' => 'شبكة الخزائن الذكية ونقاط الاستلام السريعة في جميع أنحاء السعودية بأسعار اقتصادية.',
+                'website_url' => 'https://www.redboxsa.com/',
+                'pricing_url' => 'https://www.redboxsa.com/',
+                'connect_type' => 'saudi_api',
+                'is_active' => isset($gateways['redbox']) ? (bool)$gateways['redbox']->is_active : false,
+                'mode' => $gateways['redbox']->settings['mode'] ?? 'sandbox',
+                'connected_account' => (isset($gateways['redbox']) && $gateways['redbox']->is_active)
+                    ? ($maskSecret($gateways['redbox']->credentials['api_key'] ?? null) ?: 'Sandbox (تجريبي)')
+                    : null,
+            ],
+            [
+                'id' => 'aramex_ksa',
+                'name' => 'أرامكس السعودية (Aramex KSA)',
+                'logo' => '/images/shipping/aramex.svg',
+                'description' => 'خدمات الشحن السريع داخل المملكة العربية السعودية ودول الخليج مع دعم الدفع عند الاستلام.',
+                'website_url' => 'https://www.aramex.com/sa/ar',
+                'pricing_url' => 'https://www.aramex.com/sa/ar/track/shipments',
+                'connect_type' => 'aramex_ksa_api',
+                'is_active' => isset($gateways['aramex_ksa']) ? (bool)$gateways['aramex_ksa']->is_active : false,
+                'mode' => $gateways['aramex_ksa']->settings['mode'] ?? 'sandbox',
+                'connected_account' => (isset($gateways['aramex_ksa']) && $gateways['aramex_ksa']->is_active)
+                    ? ($gateways['aramex_ksa']->credentials['account_number'] ?? $gateways['aramex_ksa']->credentials['user_name'] ?? 'Sandbox (تجريبي)')
+                    : null,
+            ],
         ];
 
         $hasActiveProvider = $gateways->where('is_active', true)->isNotEmpty();
@@ -105,7 +147,7 @@ class ShippingGatewaysController extends Controller
     {
         $request->validate([
             'enabled'  => ['required', 'boolean'],
-            'provider' => ['required', 'string', 'in:bosta,jnt,aramex'],
+            'provider' => ['required', 'string', 'in:bosta,jnt,aramex,smsa,redbox,aramex_ksa'],
             'trigger'  => ['required', 'string', 'in:on_confirm,on_create'],
         ]);
 
@@ -133,53 +175,78 @@ class ShippingGatewaysController extends Controller
      */
     public function connectApiKey(Request $request): RedirectResponse
     {
+        $provider = $request->input('provider');
+        $mode = $request->input('mode', in_array($provider, ['smsa', 'redbox'], true) ? 'sandbox' : 'live');
+        $isSandbox = $mode === 'sandbox';
+
         $request->validate([
-            'provider' => ['required', 'string', 'in:bosta,jnt,aramex'],
-            'api_key' => ['required', 'string', 'min:10'],
+            'provider' => ['required', 'string', 'in:bosta,jnt,aramex,smsa,redbox,aramex_ksa'],
+            'api_key'  => [$isSandbox ? 'nullable' : 'required', 'string', $isSandbox ? 'min:0' : 'min:6'],
+            'mode'     => ['nullable', 'string', 'in:sandbox,live'],
         ], [
             'api_key.required' => 'يرجى إدخال مفتاح API الخاص بحسابك في شركة الشحن.',
         ]);
 
-        $provider = $request->provider;
-        $apiKey = trim($request->api_key);
+        $apiKey = trim((string) $request->input('api_key', ''));
+        $credentials = [
+            'api_key'      => $apiKey,
+            'connected_at' => now()->toDateTimeString(),
+        ];
+
+        if ($provider === 'smsa') {
+            $credentials['passkey'] = $apiKey;
+            $credentials['shipper_name'] = trim((string) $request->input('shipper_name', ''));
+            $credentials['shipper_phone'] = trim((string) $request->input('shipper_phone', ''));
+            $credentials['shipper_city'] = trim((string) $request->input('shipper_city', 'Riyadh'));
+            $credentials['shipper_address'] = trim((string) $request->input('shipper_address', ''));
+        }
 
         ShippingGateway::updateOrCreate(
             [
                 'tenant_id' => session()->get('tenant_id') ?? config('tenant.id'),
-                'provider' => $provider,
+                'provider'  => $provider,
             ],
             [
-                'is_active' => true,
-                'credentials' => [
-                    'api_key' => $apiKey,
-                    'connected_at' => now()->toDateTimeString(),
+                'is_active'   => true,
+                'credentials' => $credentials,
+                'settings'    => [
+                    'mode'    => $mode,
+                    'is_live' => $mode === 'live',
                 ],
             ]
         );
 
         $providerNames = [
-            'bosta' => 'بوسطة (Bosta)',
-            'jnt' => 'J&T Express (جي أند تي)',
-            'aramex' => 'أرامكس (Aramex)',
+            'bosta'      => 'بوسطة (Bosta)',
+            'jnt'        => 'J&T Express (جي أند تي)',
+            'aramex'     => 'أرامكس (Aramex)',
+            'smsa'       => 'سمسا إكسبرس (SMSA)',
+            'redbox'     => 'رد بوكس (RedBox)',
+            'aramex_ksa' => 'أرامكس السعودية (Aramex KSA)',
         ];
 
         $name = $providerNames[$provider] ?? $provider;
 
         return redirect()->route('merchant.shipping-gateways.index')
-            ->with('success', "تم ربط وتفعيل مفتاح API لشركة {$name} بنجاح");
+            ->with('success', "تم ربط وتفعيل {$name} بنجاح");
     }
 
     /**
-     * Connect Aramex via API Credentials
+     * Connect Aramex / Aramex KSA via API Credentials
      */
     public function connectAramex(Request $request): RedirectResponse
     {
+        $provider = $request->input('provider') === 'aramex_ksa' ? 'aramex_ksa' : 'aramex';
+        $mode = $request->input('mode', $provider === 'aramex_ksa' ? 'sandbox' : 'live');
+        $isSandbox = $mode === 'sandbox';
+
         $request->validate([
-            'account_number' => ['required', 'string', 'max:50'],
-            'user_name'      => ['required', 'string', 'max:100'],
-            'password'       => ['required', 'string', 'max:100'],
-            'account_pin'    => ['required', 'string', 'max:50'],
+            'account_number' => [$isSandbox ? 'nullable' : 'required', 'string', 'max:50'],
+            'user_name'      => [$isSandbox ? 'nullable' : 'required', 'string', 'max:100'],
+            'password'       => [$isSandbox ? 'nullable' : 'required', 'string', 'max:100'],
+            'account_pin'    => [$isSandbox ? 'nullable' : 'required', 'string', 'max:50'],
             'account_entity' => ['nullable', 'string', 'max:10'],
+            'mode'           => ['nullable', 'string', 'in:sandbox,live'],
         ], [
             'account_number.required' => 'يرجى إدخال رقم حساب أرامكس (Account Number).',
             'user_name.required'      => 'يرجى إدخال اسم المستخدم لحساب أرامكس (User Name).',
@@ -187,27 +254,34 @@ class ShippingGatewaysController extends Controller
             'account_pin.required'    => 'يرجى إدخال رمز الأمان (Account PIN).',
         ]);
 
+        $isKsa = $provider === 'aramex_ksa';
+
         ShippingGateway::updateOrCreate(
             [
                 'tenant_id' => session()->get('tenant_id') ?? config('tenant.id'),
-                'provider'  => 'aramex',
+                'provider'  => $provider,
             ],
             [
                 'is_active' => true,
                 'credentials' => [
-                    'account_number'       => trim($request->account_number),
-                    'user_name'            => trim($request->user_name),
-                    'password'             => trim($request->password),
-                    'account_pin'          => trim($request->account_pin),
-                    'account_entity'       => trim($request->account_entity ?: 'CAI'),
-                    'account_country_code' => 'EG',
+                    'account_number'       => trim((string) $request->account_number),
+                    'user_name'            => trim((string) $request->user_name),
+                    'password'             => trim((string) $request->password),
+                    'account_pin'          => trim((string) $request->account_pin),
+                    'account_entity'       => trim((string) ($request->account_entity ?: ($isKsa ? 'RUH' : 'CAI'))),
+                    'account_country_code' => $isKsa ? 'SA' : 'EG',
                     'connected_at'         => now()->toDateTimeString(),
+                ],
+                'settings' => [
+                    'mode'    => $mode,
+                    'is_live' => $mode === 'live',
                 ],
             ]
         );
 
+        $title = $isKsa ? 'أرامكس السعودية' : 'أرامكس';
         return redirect()->route('merchant.shipping-gateways.index')
-            ->with('success', 'تم ربط وتفعيل حساب أرامكس بنجاح');
+            ->with('success', "تم ربط وتفعيل حساب {$title} بنجاح");
     }
 
     /**

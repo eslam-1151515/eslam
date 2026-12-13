@@ -12,6 +12,16 @@ class PlatformController extends Controller
      */
     public function index(Request $request)
     {
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $exchangeRates = $currencyService->getExchangeRates(null);
+        $visitorCountry = strtoupper(trim((string) ($request->header('CF-IPCountry') ?: $request->header('X-Country') ?: 'EG')));
+        $requestedCurr = strtoupper(trim((string) $request->query('currency', '')));
+        if (in_array($requestedCurr, ['USD', 'EGP'], true)) {
+            $pricingCurrency = $requestedCurr;
+        } else {
+            $pricingCurrency = ($visitorCountry !== '' && $visitorCountry !== 'EG' && $visitorCountry !== 'XX') ? 'USD' : 'EGP';
+        }
+
         $stats = [
             'active_stores' => [
                 'ar' => '+1,500',
@@ -66,26 +76,26 @@ class PlatformController extends Controller
             ],
             [
                 'icon' => 'box',
-                'title_ar' => 'إدارة الطلبات والشحن الذكي',
-                'title_en' => 'Order Management & Smart Shipping',
-                'description_ar' => 'متابعة سلسة للطلبات وتحديث حالاتها، مع تخصيص أسعار ومناطق الشحن لجميع المحافظات بسهولة.',
-                'description_en' => 'Seamless tracking and state updates for orders, with easily customizable shipping rates and zones for all regions.',
+                'title_ar' => 'إدارة الطلبات والشحن الذكي (مصر والسعودية)',
+                'title_en' => 'Order Management & Smart Shipping (EG & KSA)',
+                'description_ar' => 'ربط مباشر مع سمسا (SMSA)، ردبوكس، أرامكس السعودية، وبوسطة، مع دعم المناطق السعودية الـ 13 والمحافظات المصرية.',
+                'description_en' => 'Direct integration with SMSA, RedBox, Aramex KSA, and Bosta, covering all 13 Saudi regions and Egyptian governorates.',
                 'color' => 'from-blue-500 to-cyan-500',
             ],
             [
                 'icon' => 'chart-pie',
-                'title_ar' => 'تقارير وإحصائيات دقيقة',
-                'title_en' => 'Accurate Analytics & Reports',
-                'description_ar' => 'لوحة تحكم ذكية تعرض أداء المبيعات وسلوك العملاء والمنتجات الأكثر مبيعاً لاتخاذ قرارات صائبة.',
-                'description_en' => 'Smart dashboard showcasing sales performance, customer behavior, and best-selling products for data-driven decisions.',
+                'title_ar' => 'تقارير وإحصائيات دقيقة وفواتير ZATCA',
+                'title_en' => 'Accurate Analytics & ZATCA Invoices',
+                'description_ar' => 'لوحة تحكم ذكية مع دعم ضريبة القيمة المضافة السعودية 15% وإصدار الفواتير الضريبية المبسطة بباركود ZATCA.',
+                'description_en' => 'Smart dashboard with Saudi 15% VAT support and simplified ZATCA QR tax invoices.',
                 'color' => 'from-rose-500 to-pink-500',
             ],
             [
                 'icon' => 'shield-check',
-                'title_ar' => 'أمان عالي ودفع متعدد',
-                'title_en' => 'High Security & Multi-Payment',
-                'description_ar' => 'حماية متقدمة لمتجرك وعملائك، مع دعم الدفع عند الاستلام (COD) وربط بوابات الدفع الإلكتروني.',
-                'description_en' => 'Advanced protection for your store and customers, supporting Cash on Delivery (COD) and electronic payment gateways.',
+                'title_ar' => 'أمان عالي ودفع متعدد (مدى، أبل باي، تمارا، تابي)',
+                'title_en' => 'High Security & Multi-Payment (Mada, Apple Pay, Tamara, Tabby)',
+                'description_ar' => 'دعم كامل لبوابات الدفع السعودية والمصرية: مدى، أبل باي، ميسر، تاب، تمارا، تابي، باي موب وكاشير مع 0% عمولة من المنصة.',
+                'description_en' => 'Full support for Saudi & Egyptian gateways: Mada, Apple Pay, Moyasar, Tap, Tamara, Tabby, Paymob & Kashier with 0% platform commission.',
                 'color' => 'from-violet-500 to-fuchsia-500',
             ],
         ];
@@ -272,8 +282,8 @@ class PlatformController extends Controller
             [
                 'question_ar' => 'ما هي بوابات الدفع وشركات الشحن المدعومة في المنصة؟',
                 'question_en' => 'What payment gateways and shipping companies are supported?',
-                'answer_ar' => 'نعم، نحن ندعم الدفع عند الاستلام (Cash on Delivery) وهو الأوسع انتشاراً، بالإضافة إلى ربط بوابات الدفع الإلكتروني المحلية والدولية، مع إمكانية تخصيص أسعار ومناطق الشحن لجميع المحافظات بسهولة تامة.',
-                'answer_en' => 'We support Cash on Delivery (COD) as it is the most popular, plus integration with local and international online payment gateways. You can easily customize shipping rates for all regions.',
+                'answer_ar' => 'ندعم الدفع عند الاستلام (COD) وبوابات الدفع السعودية والمصرية: مدى، أبل باي، ميسر، تاب، تمارا، تابي، باي موب، كاشير، وفوري، بالإضافة لشركات الشحن سمسا، ردبوكس، أرامكس السعودية وبوسطة.',
+                'answer_en' => 'We support Cash on Delivery (COD) and Saudi & Egyptian payment gateways: Mada, Apple Pay, Moyasar, Tap, Tamara, Tabby, Paymob, Kashier, plus shipping with SMSA, RedBox, Aramex KSA & Bosta.',
             ],
             [
                 'question_ar' => 'كيف أستفيد من رصيد الـ 100 ج.م المجاني؟',
@@ -298,7 +308,7 @@ class PlatformController extends Controller
             : null;
 
         return response()
-            ->view('platform.index', compact('stats', 'features', 'steps', 'plans', 'testimonials', 'faqs', 'phoneContact', 'whatsappContact'))
+            ->view('platform.index', compact('stats', 'features', 'steps', 'plans', 'testimonials', 'faqs', 'phoneContact', 'whatsappContact', 'pricingCurrency', 'exchangeRates'))
             ->header('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0')
             ->header('Pragma', 'no-cache')
             ->header('Expires', 'Sat, 01 Jan 2000 00:00:00 GMT');

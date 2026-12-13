@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
@@ -715,15 +715,15 @@
                     <ul class="info-list">
                         <li class="info-item">
                             <span class="info-label"><i class="fas fa-shopping-basket"></i> إجمالي المنتجات:</span>
-                            <span class="info-val" id="resSubtotal">0.00 ج.م</span>
+                            <span class="info-val" id="resSubtotal">0.00</span>
                         </li>
                         <li class="info-item">
                             <span class="info-label"><i class="fas fa-shipping-fast"></i> تكلفة الشحن:</span>
-                            <span class="info-val" id="resShipping">0.00 ج.م</span>
+                            <span class="info-val" id="resShipping">0.00</span>
                         </li>
                         <li class="info-item summary-total">
                             <span class="info-label" style="color: var(--primary);"><i class="fas fa-calculator"></i> الإجمالي الكلي:</span>
-                            <span class="info-val" id="resTotal">0.00 ج.م</span>
+                            <span class="info-val" id="resTotal">0.00</span>
                         </li>
                     </ul>
                 </div>
@@ -1006,7 +1006,8 @@
         }
 
         function formatMoney(amount) {
-            return Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م';
+            if (window.StoreCurrency) return window.StoreCurrency.format(amount, undefined, false);
+            return Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         }
         function formatNumber(num) {
             return Number(num).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

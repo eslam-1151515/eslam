@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\Setting;
 use App\Http\Requests\UpdateSettingRequest;
+use App\Services\CurrencyService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
@@ -23,6 +24,7 @@ class SettingController extends Controller
 
         $defaultPhone = $tenant?->phone ?? '';
         $defaultStoreName = $tenant?->name ?? 'متجري';
+        $currencyService = app(CurrencyService::class);
 
         $settings = [
             'logo' => Setting::get('logo', null, $tenantId),
@@ -40,6 +42,14 @@ class SettingController extends Controller
             'google_maps_url' => Setting::get('google_maps_url', '', $tenantId),
             'address' => Setting::get('address', '', $tenantId),
             'main_categories' => Category::getMainCategories(),
+            'base_currency' => $tenant?->base_currency ?? 'EGP',
+            'enabled_currencies' => $currencyService->getTenantEnabledCurrencies($tenant),
+            'exchange_rates' => $currencyService->getExchangeRates($tenant),
+            'default_exchange_rates' => $currencyService->getExchangeRates(null),
+            'auto_detect_currency' => (bool) ($tenant?->auto_detect_currency ?? true),
+            'vat_enabled' => (bool) ($tenant?->vat_enabled ?? false),
+            'vat_rate' => (float) ($tenant?->vat_rate ?? 15.00),
+            'vat_number' => $tenant?->vat_number ?? '',
         ];
 
         return Inertia::render('Merchant/Settings/Index', [
@@ -145,6 +155,56 @@ class SettingController extends Controller
             // Filter empty ones
             $cats = array_values(array_filter(array_map('trim', (array) $cats)));
             Category::saveMainCategories($cats);
+        }
+
+        // Save currency & Saudi VAT settings on tenant
+        if ($tenant) {
+            $tenantUpdates = [];
+
+            if ($request->filled('base_currency')) {
+                $baseCurrency = strtoupper((string) $request->input('base_currency'));
+                $tenantUpdates['base_currency'] = $baseCurrency;
+            } else {
+                $baseCurrency = $tenant->base_currency ?? 'EGP';
+            }
+
+            if ($request->has('enabled_currencies')) {
+                $enabled = array_values(array_unique(array_filter((array) $request->input('enabled_currencies', []))));
+                if (!in_array($baseCurrency, $enabled, true)) {
+                    array_unshift($enabled, $baseCurrency);
+                }
+                $tenantUpdates['enabled_currencies'] = $enabled;
+            }
+
+            if ($request->has('exchange_rates') && is_array($request->input('exchange_rates'))) {
+                $ratesInput = $request->input('exchange_rates');
+                $rates = [
+                    'USD' => 1.0,
+                    'SAR' => isset($ratesInput['SAR']) && is_numeric($ratesInput['SAR']) && (float) $ratesInput['SAR'] > 0 ? (float) $ratesInput['SAR'] : 3.75,
+                    'EGP' => isset($ratesInput['EGP']) && is_numeric($ratesInput['EGP']) && (float) $ratesInput['EGP'] > 0 ? (float) $ratesInput['EGP'] : 50.0,
+                ];
+                $tenantUpdates['exchange_rates'] = $rates;
+            }
+
+            if ($request->has('auto_detect_currency')) {
+                $tenantUpdates['auto_detect_currency'] = $request->boolean('auto_detect_currency');
+            }
+
+            if ($request->has('vat_enabled')) {
+                $tenantUpdates['vat_enabled'] = $request->boolean('vat_enabled');
+            }
+
+            if ($request->has('vat_rate') && is_numeric($request->input('vat_rate'))) {
+                $tenantUpdates['vat_rate'] = (float) $request->input('vat_rate');
+            }
+
+            if ($request->has('vat_number')) {
+                $tenantUpdates['vat_number'] = trim((string) $request->input('vat_number')) ?: null;
+            }
+
+            if (!empty($tenantUpdates)) {
+                $tenant->update($tenantUpdates);
+            }
         }
 
         return redirect()->route('settings.index')->with('success', 'تم حفظ الإعدادات والبيكسلات بنجاح ✓');

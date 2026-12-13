@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="ar" dir="rtl">
 
 <head>
@@ -99,7 +99,7 @@
           </div>
           <div style="display: flex; justify-content: space-between; align-items: center; font-size: 1.1rem; color: #0f172a; border-top: 1px dashed #cbd5e1; padding-top: 8px;">
             <span style="font-weight: 800;">الإجمالي</span>
-            <span id="qcTotalAmount" style="font-weight: 900; color: #1e293b; font-size: 1.25rem;">0 ج.م</span>
+            <span id="qcTotalAmount" style="font-weight: 900; color: #1e293b; font-size: 1.25rem;">0</span>
           </div>
         </div>
         
@@ -984,7 +984,7 @@
             content_ids: [btn.dataset.id],
             content_type: 'product',
             value: totalBundlePrice,
-            currency: 'EGP'
+            currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP')
           });
         }
         if (typeof ttq !== 'undefined') {
@@ -997,7 +997,7 @@
             }],
             content_type: 'product',
             value: totalBundlePrice,
-            currency: 'EGP'
+            currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP')
           });
         }
 
@@ -1578,7 +1578,7 @@
             shippingEl.textContent = 'شحن مجاني';
             shippingEl.style.color = '#16a34a';
           } else {
-            shippingEl.textContent = new Intl.NumberFormat('en-EG').format(shippingCost) + ' ج.م';
+            shippingEl.innerHTML = window.StoreCurrency ? window.StoreCurrency.format(shippingCost) : (new Intl.NumberFormat('en-EG').format(shippingCost) + ' ج.م');
             shippingEl.style.color = '#334155';
           }
         }
@@ -1587,7 +1587,7 @@
       const grandTotal = productTotal + shippingCost;
       const totalEl = document.getElementById('qcTotalAmount');
       if (totalEl) {
-        totalEl.textContent = new Intl.NumberFormat('en-EG').format(grandTotal) + ' ج.م';
+        totalEl.innerHTML = window.StoreCurrency ? window.StoreCurrency.format(grandTotal) : (new Intl.NumberFormat('en-EG').format(grandTotal) + ' ج.م');
       }
     };
 

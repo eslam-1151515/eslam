@@ -18,8 +18,31 @@ class CheckoutController extends Controller
      */
     public function index(Request $request)
     {
-        $tenant = $request->attributes->get('tenant');
+        $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
         $theme  = $this->getThemeData($tenant);
+        $currencyService = app(\App\Services\CurrencyService::class);
+
+        $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
+        $activeCurrency = app()->bound('store.currency')
+            ? app('store.currency')
+            : $currencyService->normalizeCurrency(session('store_currency') ?? $baseCurrency);
+        $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
+        $exchangeRates = $currencyService->getExchangeRates($tenant);
+        $currenciesMeta = $currencyService->getSupportedCurrencies();
+        $vatEnabled = (bool) ($tenant?->vat_enabled ?? false);
+        $vatRate = $vatEnabled ? (float) ($tenant?->vat_rate ?? 15.00) : 0.0;
+        $countryCode = $tenant?->country_code ?? 'EG';
+
+        $gatewaySupportedCurrencies = [
+            'cod'     => ['EGP', 'SAR', 'USD'],
+            'paymob'  => ['EGP', 'USD', 'SAR'],
+            'kashier' => ['EGP', 'USD', 'SAR'],
+            'fawry'   => ['EGP'],
+            'moyasar' => ['SAR', 'USD'],
+            'tap'     => ['SAR', 'USD'],
+            'tamara'  => ['SAR'],
+            'tabby'   => ['SAR'],
+        ];
 
         $paymentGateways = \App\Models\PaymentGateway::where('tenant_id', $tenant?->id)
             ->where('is_active', true)
@@ -37,7 +60,20 @@ class CheckoutController extends Controller
             ]);
         }
 
-        return view('shop.checkout', compact('tenant', 'theme', 'paymentGateways'));
+        return view('shop.checkout', compact(
+            'tenant',
+            'theme',
+            'paymentGateways',
+            'activeCurrency',
+            'baseCurrency',
+            'enabledCurrencies',
+            'exchangeRates',
+            'currenciesMeta',
+            'vatEnabled',
+            'vatRate',
+            'countryCode',
+            'gatewaySupportedCurrencies'
+        ));
     }
 
     /**
@@ -175,16 +211,41 @@ class CheckoutController extends Controller
                 }
             }
 
-            $shippingCost = $hasNonFreeShipping ? (float) $governorate->price : 0;
+            $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
+            $currencyService = app(\App\Services\CurrencyService::class);
+            $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
+            $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
+
+            $requestedCurrency = $currencyService->normalizeCurrency(
+                $validated['currency'] ?? (app()->bound('store.currency') ? app('store.currency') : session('store_currency', $baseCurrency)),
+                $baseCurrency
+            );
+            $customerCurrency = in_array($requestedCurrency, $enabledCurrencies, true) ? $requestedCurrency : $baseCurrency;
+            $exchangeRate = $currencyService->getRate($baseCurrency, $customerCurrency, $tenant);
+
+            $shippingCostBase = $hasNonFreeShipping ? (float) $governorate->price : 0.0;
+            $shippingCost = $shippingCostBase > 0
+                ? (float) $currencyService->convert($shippingCostBase, $baseCurrency, $customerCurrency, $tenant)
+                : 0.0;
+
             $paymentMethod = $validated['payment_method'] ?? 'cod';
-            $isOnlinePayment = in_array($paymentMethod, ['paymob', 'kashier', 'fawry']);
+            $isOnlinePayment = in_array($paymentMethod, ['paymob', 'kashier', 'fawry', 'moyasar', 'tap', 'tamara', 'tabby'], true);
             $paymentStatus = $isOnlinePayment ? 'unpaid' : 'pending_cash';
 
-            $total        = max(0, $subtotal - $discount + $shippingCost);
+            $vatEnabled = (bool) ($tenant?->vat_enabled ?? false);
+            $vatRate = $vatEnabled ? (float) ($tenant?->vat_rate ?? 15.00) : 0.0;
+            $taxableAmount = max(0, $subtotal - $discount);
+            $vatAmount = $vatEnabled
+                ? (float) $currencyService->roundAmount($taxableAmount * ($vatRate / 100), $customerCurrency)
+                : 0.0;
 
+            $total = (float) $currencyService->roundAmount(max(0, $taxableAmount + $vatAmount + $shippingCost), $customerCurrency);
+            $baseTotal = (float) $currencyService->convert($total, $customerCurrency, $baseCurrency, $tenant);
+
+            $currencySymbol = $currencyService->getSymbol($customerCurrency, false);
             $notes = $validated['notes'] ?? '';
             if ($discount > 0) {
-                $notes .= ($notes ? "\n" : "") . "[كوبون خصم: {$couponCode} | الخصم: {$discount} ج.م]";
+                $notes .= ($notes ? "\n" : "") . "[كوبون خصم: {$couponCode} | الخصم: {$discount} {$currencySymbol}]";
             }
 
             $tenantId = optional($request->attributes->get('tenant'))->id ?? ($governorate->tenant_id ?? null);
@@ -236,6 +297,12 @@ class CheckoutController extends Controller
                 'items'            => $orderItems,
                 'subtotal'         => $subtotal,
                 'total'            => $total,
+                'currency'         => $customerCurrency,
+                'exchange_rate'    => $exchangeRate,
+                'base_currency'    => $baseCurrency,
+                'base_total'       => $baseTotal,
+                'vat_amount'       => $vatAmount,
+                'vat_rate'         => $vatRate,
                 'status'           => 'pending',
                 'notes'            => $notes ?: null,
             ]);
@@ -368,9 +435,28 @@ class CheckoutController extends Controller
             }
 
             $redirectUrl = '/order-success/' . $order->reference_number . '?clear_cart=1';
+            $currencyNotice = null;
 
             // إذا اختار العميل بوابة دفع إلكترونية
             if ($isOnlinePayment) {
+                $gatewaySupportedCurrencies = [
+                    'paymob'  => ['EGP', 'USD', 'SAR'],
+                    'kashier' => ['EGP', 'USD', 'SAR'],
+                    'fawry'   => ['EGP'],
+                    'moyasar' => ['SAR', 'USD'],
+                    'tap'     => ['SAR', 'USD'],
+                    'tamara'  => ['SAR'],
+                    'tabby'   => ['SAR'],
+                ];
+                $supportedForGateway = $gatewaySupportedCurrencies[$paymentMethod] ?? [$baseCurrency];
+                $gatewayCurrency = in_array($customerCurrency, $supportedForGateway, true)
+                    ? $customerCurrency
+                    : (in_array($baseCurrency, $supportedForGateway, true) ? $baseCurrency : $supportedForGateway[0]);
+
+                if ($gatewayCurrency !== $customerCurrency) {
+                    $currencyNotice = "بوابة الدفع المختارة لا تدعم {$customerCurrency}، تم التحويل تلقائياً للدفع بعملة {$gatewayCurrency}.";
+                }
+
                 if ($paymentMethod === 'paymob') {
                     $gw = \App\Models\PaymentGateway::where('tenant_id', $order->tenant_id)
                         ->where('provider', 'paymob')
@@ -386,7 +472,7 @@ class CheckoutController extends Controller
                         hmacSecret: $creds['hmac_secret'] ?? null,
                     );
 
-                    $checkoutData = $paymobService->createStoreOrderCheckout($order);
+                    $checkoutData = $paymobService->createStoreOrderCheckout($order, $gatewayCurrency);
                     if (!empty($checkoutData['redirect_url'])) {
                         $redirectUrl = $checkoutData['redirect_url'];
                     }
@@ -406,7 +492,47 @@ class CheckoutController extends Controller
                         mode: $mode,
                     );
 
-                    $checkoutData = $kashierService->createStoreOrderCheckout($order);
+                    $checkoutData = $kashierService->createStoreOrderCheckout($order, $gatewayCurrency);
+                    if (!empty($checkoutData['redirect_url'])) {
+                        $redirectUrl = $checkoutData['redirect_url'];
+                    }
+                } elseif ($paymentMethod === 'moyasar') {
+                    $gw = \App\Models\PaymentGateway::withoutGlobalScopes()
+                        ->where('tenant_id', $order->tenant_id)
+                        ->where('provider', 'moyasar')
+                        ->first();
+                    $checkoutData = \App\Services\MoyasarService::forGateway($gw)
+                        ->createStoreOrderCheckout($order, $gatewayCurrency);
+                    if (!empty($checkoutData['redirect_url'])) {
+                        $redirectUrl = $checkoutData['redirect_url'];
+                    }
+                } elseif ($paymentMethod === 'tap') {
+                    $gw = \App\Models\PaymentGateway::withoutGlobalScopes()
+                        ->where('tenant_id', $order->tenant_id)
+                        ->where('provider', 'tap')
+                        ->first();
+                    $checkoutData = \App\Services\TapPaymentService::forGateway($gw)
+                        ->createStoreOrderCheckout($order, $gatewayCurrency);
+                    if (!empty($checkoutData['redirect_url'])) {
+                        $redirectUrl = $checkoutData['redirect_url'];
+                    }
+                } elseif ($paymentMethod === 'tamara') {
+                    $gw = \App\Models\PaymentGateway::withoutGlobalScopes()
+                        ->where('tenant_id', $order->tenant_id)
+                        ->where('provider', 'tamara')
+                        ->first();
+                    $checkoutData = \App\Services\TamaraService::forGateway($gw)
+                        ->createStoreOrderCheckout($order, $gatewayCurrency);
+                    if (!empty($checkoutData['redirect_url'])) {
+                        $redirectUrl = $checkoutData['redirect_url'];
+                    }
+                } elseif ($paymentMethod === 'tabby') {
+                    $gw = \App\Models\PaymentGateway::withoutGlobalScopes()
+                        ->where('tenant_id', $order->tenant_id)
+                        ->where('provider', 'tabby')
+                        ->first();
+                    $checkoutData = \App\Services\TabbyService::forGateway($gw)
+                        ->createStoreOrderCheckout($order, $gatewayCurrency);
                     if (!empty($checkoutData['redirect_url'])) {
                         $redirectUrl = $checkoutData['redirect_url'];
                     }
@@ -418,12 +544,15 @@ class CheckoutController extends Controller
             return response()->json([
                 'success'          => true,
                 'message'          => $isOnlinePayment ? 'جاري تحويلك لصفحة الدفع الآمن...' : 'تم إنشاء طلبك بنجاح',
+                'currency_notice'  => $currencyNotice,
                 'reference_number' => $order->reference_number,
                 'redirect'         => $redirectUrl,
                 'redirect_url'     => $redirectUrl,
                 'data'             => [
                     'reference_number' => $order->reference_number,
                     'total'            => $order->total,
+                    'currency'         => $order->currency,
+                    'vat_amount'       => $order->vat_amount,
                     'order_id'         => $order->id,
                     'discount'         => $discount,
                 ],
@@ -520,6 +649,46 @@ class CheckoutController extends Controller
                     $success = false;
                 }
             }
+        } elseif ($provider === 'moyasar') {
+            $paymentId = (string) ($request->query('id') ?? $request->input('id') ?? $order->transaction_id ?? '');
+            if ($paymentId !== '') {
+                $gw = \App\Models\PaymentGateway::withoutGlobalScopes()
+                    ->where('tenant_id', $order->tenant_id)
+                    ->where('provider', 'moyasar')
+                    ->first();
+                $verified = \App\Services\MoyasarService::forGateway($gw)->verifyPayment($paymentId);
+                $success = !empty($verified['success']) || in_array(strtolower((string) ($verified['status'] ?? '')), ['paid', 'captured', 'authorized'], true);
+            }
+        } elseif ($provider === 'tap') {
+            $chargeId = (string) ($request->query('tap_id') ?? $request->query('id') ?? $order->transaction_id ?? '');
+            if ($chargeId !== '') {
+                $gw = \App\Models\PaymentGateway::withoutGlobalScopes()
+                    ->where('tenant_id', $order->tenant_id)
+                    ->where('provider', 'tap')
+                    ->first();
+                $verified = \App\Services\TapPaymentService::forGateway($gw)->verifyCharge($chargeId);
+                $success = !empty($verified['success']) || strtoupper((string) ($verified['status'] ?? '')) === 'CAPTURED';
+            }
+        } elseif ($provider === 'tamara') {
+            $tamaraOrderId = (string) ($request->query('orderId') ?? $request->query('id') ?? $order->transaction_id ?? '');
+            if ($tamaraOrderId !== '') {
+                $gw = \App\Models\PaymentGateway::withoutGlobalScopes()
+                    ->where('tenant_id', $order->tenant_id)
+                    ->where('provider', 'tamara')
+                    ->first();
+                $verified = \App\Services\TamaraService::forGateway($gw)->verifyOrder($tamaraOrderId);
+                $success = !empty($verified['success']) || in_array(strtolower((string) ($verified['status'] ?? '')), ['approved', 'authorised', 'fully_captured'], true);
+            }
+        } elseif ($provider === 'tabby') {
+            $paymentId = (string) ($request->query('payment_id') ?? $request->query('id') ?? $order->transaction_id ?? '');
+            if ($paymentId !== '') {
+                $gw = \App\Models\PaymentGateway::withoutGlobalScopes()
+                    ->where('tenant_id', $order->tenant_id)
+                    ->where('provider', 'tabby')
+                    ->first();
+                $verified = \App\Services\TabbyService::forGateway($gw)->verifyPayment($paymentId);
+                $success = !empty($verified['success']) || in_array(strtoupper((string) ($verified['status'] ?? '')), ['AUTHORIZED', 'CLOSED'], true);
+            }
         }
 
         if ($success || $order->payment_status === 'paid') {
@@ -562,8 +731,12 @@ class CheckoutController extends Controller
         $order = $query->firstOrFail();
 
         $theme = $this->getThemeData($tenant);
+        $zatcaQr = null;
+        if (($tenant?->vat_enabled ?? false) || (float) ($order->vat_amount ?? 0) > 0) {
+            $zatcaQr = app(\App\Services\ZatcaQrService::class)->generateForOrder($order, $tenant);
+        }
 
-        return view('shop.order-success', compact('tenant', 'theme', 'order'));
+        return view('shop.order-success', compact('tenant', 'theme', 'order', 'zatcaQr'));
     }
 
     /**

@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
@@ -141,7 +141,7 @@
                     <div class="result-body">
                         ${p.category ? `<p class="result-category">${p.category}</p>` : ''}
                         <p class="result-name">${p.name}</p>
-                        <p class="result-price">${parseFloat(p.sale_price || p.price).toFixed(0)} ج.م</p>
+                        <p class="result-price">${window.StoreCurrency ? window.StoreCurrency.format(p.sale_price || p.price) : parseFloat(p.sale_price || p.price).toFixed(0)}</p>
                     </div>
                 </a>
             `).join('');

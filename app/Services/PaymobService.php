@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Log;
 
 class PaymobService
 {
+    public const SUPPORTED_CURRENCIES = ['EGP', 'USD', 'SAR'];
+
     protected string $apiKey;
     protected string $secretKey;
     protected string $publicKey;
@@ -48,15 +50,25 @@ class PaymobService
     }
 
     /**
+     * Resolve and validate currency code against supported Paymob currencies.
+     */
+    protected function resolveCurrency(?string $currency, string $fallback = 'EGP'): string
+    {
+        $code = strtoupper(trim((string) ($currency ?: $fallback)));
+        return in_array($code, self::SUPPORTED_CURRENCIES, true) ? $code : $fallback;
+    }
+
+    /**
      * Initiate instant wallet deposit checkout.
      *
      * @param SubscriptionReceipt $receipt
      * @param Tenant $tenant
      * @param string $methodType ('card' or 'wallet')
      * @param string|null $walletPhone (required for wallet if not prompt)
+     * @param string|null $currency Optional currency code (EGP, USD, SAR)
      * @return array ['success' => bool, 'redirect_url' => string, 'paymob_order_id' => string, 'message' => string]
      */
-    public function initiateDeposit(SubscriptionReceipt $receipt, Tenant $tenant, string $methodType = 'card', ?string $walletPhone = null): array
+    public function initiateDeposit(SubscriptionReceipt $receipt, Tenant $tenant, string $methodType = 'card', ?string $walletPhone = null, ?string $currency = null): array
     {
         $amountCents = (int) round($receipt->amount * 100);
         $owner = $tenant->owner;
@@ -82,14 +94,16 @@ class PaymobService
             ];
         }
 
+        $resolvedCurrency = $this->resolveCurrency($currency ?? ($receipt->currency ?? null));
+
         try {
             // Option 1: Unified Checkout (Intention API) if Secret Key is present
             if (!empty($this->secretKey) && !empty($this->publicKey)) {
-                return $this->createIntentionCheckout($receipt, $amountCents, $methodType, $firstName, $lastName, $email, $cleanPhone);
+                return $this->createIntentionCheckout($receipt, $amountCents, $methodType, $firstName, $lastName, $email, $cleanPhone, $resolvedCurrency);
             }
 
             // Option 2: Classic Accept API (Auth -> Order -> Payment Key -> Redirect)
-            return $this->createClassicCheckout($receipt, $amountCents, $methodType, $firstName, $lastName, $email, $cleanPhone, $walletPhone);
+            return $this->createClassicCheckout($receipt, $amountCents, $methodType, $firstName, $lastName, $email, $cleanPhone, $walletPhone, $resolvedCurrency);
 
         } catch (\Throwable $e) {
             Log::error("Paymob initiate deposit exception: " . $e->getMessage(), [
@@ -114,7 +128,8 @@ class PaymobService
         string $firstName,
         string $lastName,
         string $email,
-        string $phone
+        string $phone,
+        string $currency = 'EGP'
     ): array {
         $methods = [];
         if ($this->cardIntegrationId) {
@@ -124,15 +139,21 @@ class PaymobService
             $methods[] = (int) $this->walletIntegrationId;
         }
 
+        $countryCode = match ($currency) {
+            'SAR' => 'SAU',
+            'USD' => 'USA',
+            default => 'EGY',
+        };
+
         $payload = [
             'amount'           => $amountCents,
-            'currency'         => 'EGP',
+            'currency'         => $currency,
             'payment_methods'  => !empty($methods) ? $methods : ['card', 'wallet'],
             'items'            => [
                 [
                     'name'        => "شحن رصيد محفظة متجر OrderSaif (#{$receipt->reference_code})",
                     'amount'      => $amountCents,
-                    'description' => "شحن رصيد لحظي بقيمة {$receipt->amount} ج.م",
+                    'description' => "شحن رصيد لحظي بقيمة {$receipt->amount} {$currency}",
                     'quantity'    => 1,
                 ]
             ],
@@ -147,9 +168,9 @@ class PaymobService
                 'building'     => 'NA',
                 'shipping_method' => 'NA',
                 'postal_code'  => 'NA',
-                'city'         => 'Cairo',
-                'country'      => 'EGY',
-                'state'        => 'Cairo',
+                'city'         => $currency === 'SAR' ? 'Riyadh' : 'Cairo',
+                'country'      => $countryCode,
+                'state'        => $currency === 'SAR' ? 'Riyadh' : 'Cairo',
             ],
             'special_reference'=> 'WALLET_' . $receipt->reference_code . '_' . $receipt->id,
             'notification_url' => url('/api/webhooks/paymob'),
@@ -198,7 +219,8 @@ class PaymobService
         string $lastName,
         string $email,
         string $phone,
-        ?string $walletPhone
+        ?string $walletPhone,
+        string $currency = 'EGP'
     ): array {
         // Step 1: Get Auth Token
         $authResponse = Http::post('https://accept.paymob.com/api/auth/tokens', [
@@ -216,7 +238,7 @@ class PaymobService
             'auth_token'        => $authToken,
             'delivery_needed'   => 'false',
             'amount_cents'      => $amountCents,
-            'currency'          => 'EGP',
+            'currency'          => $currency,
             'merchant_order_id' => 'WALLET_' . $receipt->reference_code . '_' . $receipt->id . '_' . time(),
             'items'             => [],
         ]);
@@ -252,7 +274,7 @@ class PaymobService
                 'last_name'    => $lastName ?: 'Owner',
                 'state'        => 'Cairo',
             ],
-            'currency'       => 'EGP',
+            'currency'       => $currency,
             'integration_id' => $integrationId,
             'lock_order_when_paid' => 'false',
         ]);
@@ -373,13 +395,22 @@ class PaymobService
     /**
      * Initiate Paymob checkout for a storefront customer order.
      */
-    public function createStoreOrderCheckout(\App\Models\Order $order): array
+    public function createStoreOrderCheckout(\App\Models\Order $order, ?string $currency = null): array
     {
-        $amountCents = (int) round($order->total * 100);
-        $cleanPhone = preg_replace('/[^0-9]/', '', $order->customer_phone);
-        if (!str_starts_with($cleanPhone, '01') && !str_starts_with($cleanPhone, '201')) {
+        $resolvedCurrency = $this->resolveCurrency($currency ?? ($order->currency ?? null));
+        $orderAmount = (float) ($order->customer_total ?? $order->total ?? 0);
+        $amountCents = (int) round($orderAmount * 100);
+        $cleanPhone = preg_replace('/[^0-9]/', '', (string) $order->customer_phone);
+        if (str_starts_with($cleanPhone, '05') || str_starts_with($cleanPhone, '966')) {
+            $cleanPhone = str_starts_with($cleanPhone, '05') ? '966' . substr($cleanPhone, 1) : $cleanPhone;
+        } elseif (!str_starts_with($cleanPhone, '01') && !str_starts_with($cleanPhone, '201')) {
             $cleanPhone = '01000000000';
         }
+        $countryCode = match ($resolvedCurrency) {
+            'SAR' => 'SAU',
+            'USD' => 'USA',
+            default => 'EGY',
+        };
 
         $names = explode(' ', trim($order->customer_name ?: 'Customer'));
         $firstName = $names[0] ?? 'Customer';
@@ -426,7 +457,7 @@ class PaymobService
 
                 $payload = [
                     'amount'           => $amountCents,
-                    'currency'         => 'EGP',
+                    'currency'         => $resolvedCurrency,
                     'payment_methods'  => !empty($methods) ? $methods : ['card', 'wallet'],
                     'items'            => $items,
                     'billing_data'     => [
@@ -434,10 +465,10 @@ class PaymobService
                         'last_name'    => $lastName,
                         'phone_number' => $cleanPhone,
                         'email'        => $email,
-                        'street'       => $order->customer_address ?: 'Cairo',
-                        'city'         => $order->governorate ?: 'Cairo',
-                        'country'      => 'EGY',
-                        'state'        => $order->governorate ?: 'Cairo',
+                        'street'       => $order->customer_address ?: ($resolvedCurrency === 'SAR' ? 'Riyadh' : 'Cairo'),
+                        'city'         => $order->governorate ?: ($resolvedCurrency === 'SAR' ? 'Riyadh' : 'Cairo'),
+                        'country'      => $countryCode,
+                        'state'        => $order->governorate ?: ($resolvedCurrency === 'SAR' ? 'Riyadh' : 'Cairo'),
                     ],
                     'special_reference'=> 'ORDER_' . $order->reference_number . '_' . $order->id,
                     'notification_url' => url('/api/webhooks/paymob'),
@@ -470,7 +501,7 @@ class PaymobService
                     'auth_token'      => $authToken,
                     'delivery_needed' => 'false',
                     'amount_cents'    => (string) $amountCents,
-                    'currency'        => 'EGP',
+                    'currency'        => $resolvedCurrency,
                     'merchant_order_id'=> 'ORDER_' . $order->reference_number . '_' . $order->id,
                     'items'           => [],
                 ]);
@@ -498,7 +529,7 @@ class PaymobService
                             'country'      => 'EGY',
                             'state'        => 'Cairo',
                         ],
-                        'currency'       => 'EGP',
+                        'currency'       => $resolvedCurrency,
                         'integration_id' => (int) $integration,
                     ]);
 

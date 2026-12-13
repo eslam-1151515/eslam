@@ -196,7 +196,6 @@
         }
         .item-entry:last-child { border: none; }
     </style>
-  <link rel="stylesheet" href="/shop/themes/modern/style.css?v=20260705">
 </head>
 <body>
 
@@ -237,16 +236,27 @@
                     {{ $order->payment_method === 'cod' ? 'الدفع عند الاستلام' : 'تحويل إلكتروني' }}
                 </span>
             </div>
+            @php
+                $currSvc = app(\App\Services\CurrencyService::class);
+                $ordCurr = $order->currency ?? ($tenant->base_currency ?? 'EGP');
+                $fmtOrd = fn($amt) => $currSvc->format((float) $amt, $ordCurr, true);
+            @endphp
             @if($order->shipping_cost > 0)
             <div class="detail-row">
                 <span class="detail-label">الشحن</span>
-                <span class="detail-value">{{ number_format($order->shipping_cost, 0) }} ج.م</span>
+                <span class="detail-value">{!! $fmtOrd($order->shipping_cost) !!}</span>
+            </div>
+            @endif
+            @if((float)($order->vat_amount ?? 0) > 0)
+            <div class="detail-row">
+                <span class="detail-label">ضريبة القيمة المضافة ({{ number_format((float)($order->vat_rate ?? 15), 0) }}%)</span>
+                <span class="detail-value">{!! $fmtOrd($order->vat_amount) !!}</span>
             </div>
             @endif
             <div class="detail-row">
                 <span class="detail-label">الإجمالي</span>
                 <span class="detail-value" style="color:var(--primary); font-size:1rem;">
-                    {{ number_format($order->total, 0) }} ج.م
+                    {!! $fmtOrd($order->total) !!}
                 </span>
             </div>
             <div class="detail-row">
@@ -267,7 +277,7 @@
             @foreach($items as $item)
             <div class="item-entry">
                 <span>{{ $item['name'] }} <span style="color:#888;">× {{ $item['quantity'] }}</span></span>
-                <span style="font-weight:700;">{{ number_format($item['total'] ?? ($item['price'] * $item['quantity']), 0) }} ج.م</span>
+                <span style="font-weight:700;">{!! $fmtOrd($item['total'] ?? ($item['price'] * $item['quantity'])) !!}</span>
             </div>
             @endforeach
         </div>
@@ -277,18 +287,196 @@
         @if($order->payment_method === 'transfer')
         <div class="transfer-box">
             <strong>📲 لإتمام الدفع:</strong><br>
-            حوّل المبلغ <strong>{{ number_format($order->total, 0) }} ج.م</strong> إلى:<br>
+            حوّل المبلغ <strong>{!! $fmtOrd($order->total) !!}</strong> إلى:<br>
             <strong>01066571999</strong> (InstaPay / فودافون كاش)<br>
             وأرسل صورة الإيصال مع رقم الطلب على الواتساب.
         </div>
         @endif
 
+        @if(!empty($zatcaQr))
+        <div style="margin-top:1.5rem;padding:1.25rem;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc;text-align:center;">
+            <div style="font-weight:800;font-size:0.95rem;color:#0f172a;margin-bottom:0.35rem;">فاتورة ضريبية مبسطة (ZATCA)</div>
+            @if(!empty($tenant?->vat_number))
+                <div style="font-size:0.8rem;color:#475569;margin-bottom:0.75rem;">الرقم الضريبي: <strong dir="ltr">{{ $tenant->vat_number }}</strong></div>
+            @endif
+            <div id="zatca-qr-box" style="display:inline-flex;padding:8px;background:#fff;border-radius:10px;border:1px solid #e2e8f0;"></div>
+            <div style="margin-top:0.5rem;">
+                <a href="{{ url('/orders/' . $order->id . '/invoice') }}" target="_blank" style="font-size:0.82rem;font-weight:700;color:var(--primary);text-decoration:underline;">طباعة الفاتورة الضريبية</a>
+            </div>
+            <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+            <script>
+                document.addEventListener('DOMContentLoaded', function() {
+                    var el = document.getElementById('zatca-qr-box');
+                    if (el && typeof QRCode !== 'undefined') {
+                        new QRCode(el, { text: @json($zatcaQr), width: 128, height: 128, correctLevel: QRCode.CorrectLevel.M });
+                    }
+                });
+            </script>
+        </div>
+        @endif
+
+        <!-- Store Rating Section -->
+        <div class="store-rating-section" style="margin-top: 2rem; margin-bottom: 2rem; border-top: 1px solid #eee; padding-top: 1.5rem; text-align: right;">
+            <h3 style="font-size: 1.1rem; font-weight: 800; color: #1a1a2e; margin-bottom: 0.5rem; text-align: center;">تقييم تجربتك مع المتجر</h3>
+            <p style="font-size: 0.85rem; color: #666; margin-bottom: 1.25rem; text-align: center;">رأيك يهمنا لمساعدتنا في تقديم خدمة أفضل!</p>
+            
+            <form id="store-rating-form" style="display: flex; flex-direction: column; gap: 1.2rem;">
+                @csrf
+                <input type="hidden" name="order_id" value="{{ $order->id }}">
+                
+                <!-- Products Rating -->
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 0.88rem; font-weight: 700; color: #334155;">📦 جودة المنتجات:</span>
+                    <div class="stars-rating" data-category="products" style="display: inline-flex; gap: 6px; direction: ltr;">
+                        <i class="far fa-star rating-star" data-value="1" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="2" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="3" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="4" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="5" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                    </div>
+                    <input type="hidden" name="rating_products" id="rating_products_val" value="">
+                </div>
+                
+                <!-- Shipping Rating -->
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 0.88rem; font-weight: 700; color: #334155;">🚀 سرعة الشحن:</span>
+                    <div class="stars-rating" data-category="shipping" style="display: inline-flex; gap: 6px; direction: ltr;">
+                        <i class="far fa-star rating-star" data-value="1" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="2" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="3" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="4" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="5" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                    </div>
+                    <input type="hidden" name="rating_shipping" id="rating_shipping_val" value="">
+                </div>
+
+                <!-- Service Rating -->
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 0.88rem; font-weight: 700; color: #334155;">💬 خدمة العملاء:</span>
+                    <div class="stars-rating" data-category="service" style="display: inline-flex; gap: 6px; direction: ltr;">
+                        <i class="far fa-star rating-star" data-value="1" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="2" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="3" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="4" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                        <i class="far fa-star rating-star" data-value="5" style="font-size: 1.4rem; color: #fbbf24; cursor: pointer;"></i>
+                    </div>
+                    <input type="hidden" name="rating_service" id="rating_service_val" value="">
+                </div>
+
+                <!-- Comment -->
+                <div style="margin-top: 0.5rem;">
+                    <label for="store-comment" style="display: block; font-size: 0.88rem; font-weight: 700; color: #334155; margin-bottom: 0.4rem;">تعليقك على تجربة الشراء (اختياري):</label>
+                    <textarea id="store-comment" name="comment" rows="3" style="width: 100%; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 0.75rem; font-family: 'Cairo', sans-serif; font-size: 0.88rem; resize: none; outline: none; transition: border-color 0.2s;" placeholder="اكتب تعليقك هنا..." onfocus="this.style.borderColor='var(--primary)'" onblur="this.style.borderColor='#e2e8f0'"></textarea>
+                </div>
+
+                <button type="submit" class="btn btn-primary" style="justify-content: center; width: 100%; padding: 0.85rem; font-size: 0.95rem;">إرسال التقييم للمتجر</button>
+            </form>
+            <div id="rating-success-message" style="display: none; text-align: center; color: #16a34a; font-weight: 700; margin-top: 1.5rem; font-size: 0.95rem; background: #f0fdf4; padding: 1rem; border-radius: 12px; border: 1px solid #bbf7d0;"></div>
+        </div>
+
+        <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            document.querySelectorAll('.stars-rating').forEach(container => {
+                const stars = container.querySelectorAll('.rating-star');
+                const category = container.getAttribute('data-category');
+                const input = document.getElementById(`rating_${category}_val`);
+                
+                stars.forEach(star => {
+                    star.addEventListener('mouseenter', () => {
+                        const val = parseInt(star.getAttribute('data-value'));
+                        stars.forEach(s => {
+                            const sVal = parseInt(s.getAttribute('data-value'));
+                            if (sVal <= val) {
+                                s.classList.remove('far');
+                                s.classList.add('fas');
+                            } else {
+                                s.classList.remove('fas');
+                                s.classList.add('far');
+                            }
+                        });
+                    });
+                    
+                    container.addEventListener('mouseleave', () => {
+                        const currentVal = parseInt(input.value || 0);
+                        stars.forEach(s => {
+                            const sVal = parseInt(s.getAttribute('data-value'));
+                            if (sVal <= currentVal) {
+                                s.classList.remove('far');
+                                s.classList.add('fas');
+                            } else {
+                                s.classList.remove('fas');
+                                s.classList.add('far');
+                            }
+                        });
+                    });
+                    
+                    star.addEventListener('click', () => {
+                        const val = star.getAttribute('data-value');
+                        input.value = val;
+                        stars.forEach(s => {
+                            const sVal = parseInt(s.getAttribute('data-value'));
+                            if (sVal <= val) {
+                                s.classList.remove('far');
+                                s.classList.add('fas');
+                            } else {
+                                s.classList.remove('fas');
+                                s.classList.add('far');
+                            }
+                        });
+                    });
+                });
+            });
+
+            document.getElementById('store-rating-form').addEventListener('submit', function(e) {
+                e.preventDefault();
+                
+                const products = document.getElementById('rating_products_val').value;
+                const shipping = document.getElementById('rating_shipping_val').value;
+                const service = document.getElementById('rating_service_val').value;
+                
+                if (!products || !shipping || !service) {
+                    alert('من فضلك حدد تقييمك لجميع المعايير بالنجوم.');
+                    return;
+                }
+                
+                const formData = new FormData(this);
+                const data = {};
+                formData.forEach((value, key) => data[key] = value);
+                
+                fetch('/shop/store-rating', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify(data)
+                })
+                .then(response => response.json())
+                .then(res => {
+                    if (res.success) {
+                        document.getElementById('store-rating-form').style.display = 'none';
+                        const msgEl = document.getElementById('rating-success-message');
+                        msgEl.textContent = res.message;
+                        msgEl.style.display = 'block';
+                    } else {
+                        alert(res.message || 'حدث خطأ ما أثناء حفظ التقييم.');
+                    }
+                })
+                .catch(err => {
+                    console.error(err);
+                    alert('حدث خطأ بالاتصال بالخادم.');
+                });
+            });
+        });
+        </script>
+
         {{-- Actions --}}
         <div class="actions">
-            <a href="/shop/" class="btn btn-primary">
+            <a href="/" class="btn btn-primary">
                 <i class="fas fa-shopping-bag"></i> متابعة التسوق
             </a>
-            <a href="/shop/order-success.html?ref={{ $order->reference_number }}" class="btn btn-secondary">
+            <a href="/order-success.html?ref={{ $order->reference_number }}" class="btn btn-secondary">
                 <i class="fas fa-box"></i> تتبع الطلب
             </a>
         </div>

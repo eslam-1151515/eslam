@@ -103,6 +103,7 @@ Route::domain('app.' . $baseDomain)->group(function () {
 
         // Subscriptions & Plans Management
         Route::get('/subscriptions/plans', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'plans'])->name('superadmin.subscriptions.plans');
+        Route::post('/subscriptions/plans/currency-pricing', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'updateCurrencyPricing'])->name('superadmin.subscriptions.update-currency-pricing');
         Route::get('/subscriptions/receipts', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'receipts'])->name('superadmin.subscriptions.receipts');
         Route::post('/subscriptions/receipts', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'storeReceipt'])->name('superadmin.subscriptions.receipts.store');
         Route::post('/subscriptions/receipts/{receipt}/approve', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'approveReceipt'])->name('superadmin.subscriptions.receipts.approve');
@@ -435,6 +436,10 @@ Route::prefix('admin')->group(function () {
         // Cart page
         Route::get('/cart', [\App\Http\Controllers\StorefrontController::class, 'cart'])->name('storefront.cart');
 
+        // Storefront Currency Switch
+        Route::match(['get', 'post'], '/api/currency/switch', [\App\Http\Controllers\StorefrontController::class, 'switchCurrency'])->name('storefront.currency.switch');
+        Route::get('/currency/{code}', [\App\Http\Controllers\StorefrontController::class, 'switchCurrency'])->name('storefront.currency.get');
+
         // Cart API Routes
         Route::prefix('api/cart')->group(function () {
             Route::get('/', [\App\Http\Controllers\StorefrontCartController::class, 'index'])->name('storefront.cart.index');
@@ -566,6 +571,7 @@ Route::prefix('admin')->group(function () {
                         'description' => $p->description,
                         'price_before' => $p->price_before,
                         'price_after' => $p->price_after ?? $p->price,
+                        'currency_prices' => $p->currency_prices ?? [],
                         'stock' => $p->stock,
                         'category_id' => $p->category_id,
                         'category' => $catName,
@@ -602,6 +608,7 @@ Route::prefix('admin')->group(function () {
                     'description' => $p->description,
                     'price_before' => $p->price_before,
                     'price_after' => $p->price_after ?? $p->price,
+                    'currency_prices' => $p->currency_prices ?? [],
                     'stock' => $p->stock,
                     'category_id' => $p->category_id,
                     'category' => $catName,
@@ -638,6 +645,7 @@ Route::prefix('admin')->group(function () {
                     'name'            => $prod->name,
                     'price_before'    => $prod->price_before,
                     'price_after'     => $prod->price_after ?? $prod->price,
+                    'currency_prices' => $prod->currency_prices ?? [],
                     'stock'           => $prod->stock,
                     'image_url'       => $formatImg($img),
                     'sizes'           => is_string($prod->sizes) ? json_decode($prod->sizes, true) : ($prod->sizes ?: []),
@@ -693,6 +701,7 @@ Route::prefix('admin')->group(function () {
                     'name' => $p->name,
                     'price_before' => $p->price_before,
                     'price_after' => $p->price_after ?? $p->price,
+                    'currency_prices' => $p->currency_prices ?? [],
                     'stock' => $p->stock,
                     'image_url' => $p->main_image_path ? asset('storage/' . $p->main_image_path) : ($p->image_url ?: null),
                 ]);
@@ -833,6 +842,12 @@ Route::prefix('admin')->group(function () {
                 'google_analytics_id'         => \App\Models\Setting::get('google_analytics_id', ''),
                 'facebook_page'               => \App\Models\Setting::get('facebook_page') ?: 'https://facebook.com',
                 'instagram_page'              => \App\Models\Setting::get('instagram_page') ?: 'https://instagram.com',
+                'currency'                    => app()->bound('store.currency') ? app('store.currency') : 'EGP',
+                'base_currency'               => (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class)->base_currency : 'EGP') ?? 'EGP',
+                'enabled_currencies'          => app(\App\Services\CurrencyService::class)->getTenantEnabledCurrencies(app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null),
+                'exchange_rates'              => app(\App\Services\CurrencyService::class)->getExchangeRates(app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null),
+                'vat_enabled'                 => (bool) (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class)->vat_enabled : false),
+                'vat_rate'                    => (float) (app()->bound(\App\Models\Tenant::class) ? (app(\App\Models\Tenant::class)->vat_rate ?? 15.00) : 15.00),
                 'tiktok_page'                 => \App\Models\Setting::get('tiktok_page') ?: 'https://tiktok.com',
                 'google_maps_url'             => \App\Models\Setting::get('google_maps_url') ?: 'https://maps.google.com',
                 'address'                     => \App\Models\Setting::get('address') ?: 'مصر',

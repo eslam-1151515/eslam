@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\HandleInertiaRequests::class,
             \App\Http\Middleware\SanitizeInputs::class,
             \App\Http\Middleware\SetLocale::class,
+            \App\Http\Middleware\DetectStoreCurrency::class,
             \App\Http\Middleware\AppendMenusToSettingsResponse::class,
         ]);
 
@@ -41,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'auth.apikey'      => \App\Http\Middleware\AuthenticateApiKey::class,
             'security.headers' => \App\Http\Middleware\SecurityHeaders::class,
             'impersonate.cookie' => \App\Http\Middleware\HandleImpersonation::class,
+            'store.currency'   => \App\Http\Middleware\DetectStoreCurrency::class,
         ]);
 
         // استثناء مسارات الطلبات وإتمام الشراء العامة من CSRF لضمان عملها بسلاسة داخل متصفحات الموبايل والتطبيقات (FB/Instagram In-App Browser)

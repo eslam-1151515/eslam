@@ -41,6 +41,9 @@ Route::post('/webhooks/kashier', [KashierWebhookController::class, 'handle'])->n
 use App\Http\Controllers\Api\JntWebhookController;
 Route::post('/webhooks/jnt', [JntWebhookController::class, 'handle'])->name('api.webhooks.jnt');
 
+// Saudi Payment Gateways Webhooks
+require __DIR__.'/saudi_gateways.php';
+
 // Health check endpoint (no authentication required)
 use App\Http\Controllers\Api\HealthCheckController;
 Route::get('/health', [HealthCheckController::class, 'check'])->name('api.health');

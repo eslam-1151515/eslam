@@ -245,8 +245,17 @@ export default function OrderShow({ order, productsList = [], governoratesList =
         return classes[status] || 'bg-gray-50 text-gray-700 border-gray-150';
     };
 
-    const formatCurrency = (amount) => {
-        return Math.round(Number(amount)).toLocaleString('en-US') + ' ج.م';
+    const orderCurrency = order.currency || 'EGP';
+    const baseCurrency = order.base_currency || orderCurrency;
+
+    const formatCurrency = (amount, currencyCode = orderCurrency) => {
+        const num = Number(amount || 0);
+        const code = (currencyCode || 'EGP').toUpperCase();
+        const symbols = { EGP: 'ج.م', SAR: 'ر.س', USD: '$' };
+        const formatted = code === 'USD'
+            ? num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : Math.round(num).toLocaleString('en-US');
+        return code === 'USD' ? `$${formatted}` : `${formatted} ${symbols[code] || code}`;
     };
 
     const formatDateTime12h = (dateStr) => {
@@ -411,7 +420,7 @@ ${totalsBlock}${shippingBlock}`;
                             <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                             </svg>
-                            الفاتورة pdf
+                            {(Number(order.vat_amount) > 0 || orderCurrency === 'SAR') ? 'طباعة الفاتورة الضريبية (ZATCA)' : 'الفاتورة pdf'}
                         </a>
                         <button
                             type="button"
@@ -1209,9 +1218,22 @@ ${totalsBlock}${shippingBlock}`;
                                     <span>تكلفة الشحن والتوصيل:</span>
                                     <span className="font-semibold">{formatCurrency(order.shipping_cost)}</span>
                                 </div>
+                                {Number(order.vat_amount) > 0 && (
+                                    <div className="flex justify-between text-emerald-700">
+                                        <span>ضريبة القيمة المضافة ({Math.round(Number(order.vat_rate || 15))}%):</span>
+                                        <span className="font-semibold">{formatCurrency(order.vat_amount)}</span>
+                                    </div>
+                                )}
                                 <div className="border-t border-gray-100 my-2 pt-2.5 flex justify-between font-extrabold text-base text-gray-900">
                                     <span>الإجمالي الكلي:</span>
-                                    <span className="text-indigo-600 text-lg">{formatCurrency(order.total)}</span>
+                                    <div className="text-left">
+                                        <span className="text-indigo-600 text-lg block">{formatCurrency(order.total)}</span>
+                                        {orderCurrency !== baseCurrency && order.base_total != null && (
+                                            <span className="text-xs font-semibold text-gray-500 block">
+                                                المعادل بعملة المتجر: {formatCurrency(order.base_total, baseCurrency)}
+                                            </span>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
                         </div>

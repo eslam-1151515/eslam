@@ -18,6 +18,7 @@ class Product extends Model
         'price',
         'price_before',
         'price_after',
+        'currency_prices',
         'price_tiers',
         'stock',
         'low_stock_threshold',
@@ -31,9 +32,10 @@ class Product extends Model
     ];
 
     protected $casts = [
-        'price' => 'integer',
-        'price_before' => 'integer',
-        'price_after' => 'integer',
+        'price' => 'float',
+        'price_before' => 'float',
+        'price_after' => 'float',
+        'currency_prices' => 'array',
         'price_tiers' => 'array',
         'sizes' => 'array',
         'colors' => 'array',
@@ -225,5 +227,24 @@ class Product extends Model
         unset($row);
         $this->variants_stock = $variantsStock;
         $this->save();
+    }
+
+    /**
+     * Get product price converted (or custom-set) in the requested currency.
+     */
+    public function getPriceInCurrency(string $currency, ?Tenant $tenant = null, string $field = 'price'): float
+    {
+        return app(\App\Services\CurrencyService::class)->getProductPrice($this, $currency, $tenant, $field);
+    }
+
+    /**
+     * Get formatted product price in the requested currency.
+     */
+    public function getFormattedPriceInCurrency(string $currency, ?Tenant $tenant = null, bool $withHtmlSymbol = false, string $field = 'price'): string
+    {
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $amount = $currencyService->getProductPrice($this, $currency, $tenant, $field);
+
+        return $currencyService->format($amount, $currency, $withHtmlSymbol);
     }
 }

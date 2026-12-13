@@ -14,42 +14,60 @@ class Tenant extends Model
     protected static function booted()
     {
         static::created(function ($tenant) {
-            $governorates = [
-                // القاهرة والجيزة 65
-                ['name' => 'القاهرة', 'price' => 65, 'is_active' => true],
-                ['name' => 'الجيزة', 'price' => 65, 'is_active' => true],
+            if (strtoupper((string) ($tenant->country_code ?? 'EG')) === 'SA') {
+                $governorates = [
+                    ['name' => 'الرياض', 'price' => 25, 'is_active' => true],
+                    ['name' => 'مكة المكرمة', 'price' => 28, 'is_active' => true],
+                    ['name' => 'المنطقة الشرقية', 'price' => 28, 'is_active' => true],
+                    ['name' => 'المدينة المنورة', 'price' => 30, 'is_active' => true],
+                    ['name' => 'القصيم', 'price' => 30, 'is_active' => true],
+                    ['name' => 'عسير', 'price' => 35, 'is_active' => true],
+                    ['name' => 'تبوك', 'price' => 35, 'is_active' => true],
+                    ['name' => 'حائل', 'price' => 35, 'is_active' => true],
+                    ['name' => 'جازان', 'price' => 38, 'is_active' => true],
+                    ['name' => 'نجران', 'price' => 38, 'is_active' => true],
+                    ['name' => 'الباحة', 'price' => 38, 'is_active' => true],
+                    ['name' => 'الجوف', 'price' => 38, 'is_active' => true],
+                    ['name' => 'الحدود الشمالية', 'price' => 40, 'is_active' => true],
+                ];
+            } else {
+                $governorates = [
+                    // القاهرة والجيزة 65
+                    ['name' => 'القاهرة', 'price' => 65, 'is_active' => true],
+                    ['name' => 'الجيزة', 'price' => 65, 'is_active' => true],
 
-                // وجه بحري 75
-                ['name' => 'الإسكندرية', 'price' => 75, 'is_active' => true],
-                ['name' => 'البحيرة', 'price' => 75, 'is_active' => true],
-                ['name' => 'الغربية', 'price' => 75, 'is_active' => true],
-                ['name' => 'كفر الشيخ', 'price' => 75, 'is_active' => true],
-                ['name' => 'المنوفية', 'price' => 75, 'is_active' => true],
-                ['name' => 'القليوبية', 'price' => 75, 'is_active' => true],
-                ['name' => 'الشرقية', 'price' => 75, 'is_active' => true],
-                ['name' => 'دمياط', 'price' => 75, 'is_active' => true],
-                ['name' => 'بورسعيد', 'price' => 75, 'is_active' => true],
-                ['name' => 'الإسماعيلية', 'price' => 75, 'is_active' => true],
-                ['name' => 'السويس', 'price' => 75, 'is_active' => true],
-                ['name' => 'مطروح', 'price' => 75, 'is_active' => true],
-                ['name' => 'الدقهلية', 'price' => 75, 'is_active' => true],
+                    // وجه بحري 75
+                    ['name' => 'الإسكندرية', 'price' => 75, 'is_active' => true],
+                    ['name' => 'البحيرة', 'price' => 75, 'is_active' => true],
+                    ['name' => 'الغربية', 'price' => 75, 'is_active' => true],
+                    ['name' => 'كفر الشيخ', 'price' => 75, 'is_active' => true],
+                    ['name' => 'المنوفية', 'price' => 75, 'is_active' => true],
+                    ['name' => 'القليوبية', 'price' => 75, 'is_active' => true],
+                    ['name' => 'الشرقية', 'price' => 75, 'is_active' => true],
+                    ['name' => 'دمياط', 'price' => 75, 'is_active' => true],
+                    ['name' => 'بورسعيد', 'price' => 75, 'is_active' => true],
+                    ['name' => 'الإسماعيلية', 'price' => 75, 'is_active' => true],
+                    ['name' => 'السويس', 'price' => 75, 'is_active' => true],
+                    ['name' => 'مطروح', 'price' => 75, 'is_active' => true],
+                    ['name' => 'الدقهلية', 'price' => 75, 'is_active' => true],
 
-                // وجه قبلي 85
-                ['name' => 'المنيا', 'price' => 85, 'is_active' => true],
-                ['name' => 'بني سويف', 'price' => 85, 'is_active' => true],
-                ['name' => 'الفيوم', 'price' => 85, 'is_active' => true],
-                ['name' => 'أسيوط', 'price' => 85, 'is_active' => true],
-                ['name' => 'سوهاج', 'price' => 85, 'is_active' => true],
-                ['name' => 'قنا', 'price' => 85, 'is_active' => true],
-                ['name' => 'الأقصر', 'price' => 85, 'is_active' => true],
-                ['name' => 'أسوان', 'price' => 85, 'is_active' => true],
-                ['name' => 'البحر الأحمر', 'price' => 85, 'is_active' => true],
+                    // وجه قبلي 85
+                    ['name' => 'المنيا', 'price' => 85, 'is_active' => true],
+                    ['name' => 'بني سويف', 'price' => 85, 'is_active' => true],
+                    ['name' => 'الفيوم', 'price' => 85, 'is_active' => true],
+                    ['name' => 'أسيوط', 'price' => 85, 'is_active' => true],
+                    ['name' => 'سوهاج', 'price' => 85, 'is_active' => true],
+                    ['name' => 'قنا', 'price' => 85, 'is_active' => true],
+                    ['name' => 'الأقصر', 'price' => 85, 'is_active' => true],
+                    ['name' => 'أسوان', 'price' => 85, 'is_active' => true],
+                    ['name' => 'البحر الأحمر', 'price' => 85, 'is_active' => true],
 
-                // الوادي الجديد والسيناوات 110 (غير مفعلين)
-                ['name' => 'الوادي الجديد', 'price' => 110, 'is_active' => false],
-                ['name' => 'شمال سيناء', 'price' => 110, 'is_active' => false],
-                ['name' => 'جنوب سيناء', 'price' => 110, 'is_active' => false],
-            ];
+                    // الوادي الجديد والسيناوات 110 (غير مفعلين)
+                    ['name' => 'الوادي الجديد', 'price' => 110, 'is_active' => false],
+                    ['name' => 'شمال سيناء', 'price' => 110, 'is_active' => false],
+                    ['name' => 'جنوب سيناء', 'price' => 110, 'is_active' => false],
+                ];
+            }
 
             foreach ($governorates as $gov) {
                 $tenant->shippingGovernorates()->create($gov);
@@ -126,12 +144,26 @@ class Tenant extends Model
         'settings',
         'theme_id',
         'custom_domain',
+        'country_code',
+        'base_currency',
+        'wallet_currency',
+        'enabled_currencies',
+        'exchange_rates',
+        'auto_detect_currency',
+        'vat_enabled',
+        'vat_rate',
+        'vat_number',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
-        'wallet_balance' => 'integer',
+        'wallet_balance' => 'float',
         'settings' => 'array',
+        'enabled_currencies' => 'array',
+        'exchange_rates' => 'array',
+        'auto_detect_currency' => 'boolean',
+        'vat_enabled' => 'boolean',
+        'vat_rate' => 'float',
         'trial_ends_at' => 'datetime',
         'subscription_ends_at' => 'datetime',
     ];
@@ -210,8 +242,12 @@ class Tenant extends Model
      */
     public static function setupNewTenantFreeTrial(self $tenant): void
     {
+        $openingGift = ($tenant->wallet_currency === 'USD')
+            ? (float) Setting::getGlobal('opening_gift_usd', 2.00)
+            : (float) Setting::getGlobal('opening_gift_egp', 100.00);
+
         $tenant->update([
-            'wallet_balance'       => 100.00,
+            'wallet_balance'       => $openingGift,
             'subscription_status'  => 'trial',
             'trial_ends_at'        => null,
             'subscription_ends_at' => null,
@@ -239,7 +275,7 @@ class Tenant extends Model
         if (!\App\Models\WalletTransaction::where('tenant_id', $tenant->id)->where('type', 'credit')->exists()) {
             \App\Models\WalletTransaction::create([
                 'tenant_id'   => $tenant->id,
-                'amount'      => 100.00,
+                'amount'      => $openingGift,
                 'type'        => 'credit',
                 'description' => 'رصيد هدية افتتاحي عند التسجيل 🎁',
             ]);

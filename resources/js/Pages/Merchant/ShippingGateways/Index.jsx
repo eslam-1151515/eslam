@@ -27,6 +27,15 @@ export default function ShippingGatewaysIndex({ providers = [], autoDispatch = {
     // Form inputs state
     const [apiKeyInput, setApiKeyInput] = useState('');
     
+    // Saudi shipping state
+    const [saudiMode, setSaudiMode] = useState('sandbox');
+    const [smsaShipper, setSmsaShipper] = useState({
+        shipper_name: '',
+        shipper_phone: '',
+        shipper_city: 'Riyadh',
+        shipper_address: '',
+    });
+
     // Aramex specific state
     const [aramexForm, setAramexForm] = useState({
         account_number: '',
@@ -48,12 +57,19 @@ export default function ShippingGatewaysIndex({ providers = [], autoDispatch = {
     const handleOpenModal = (provider) => {
         setSelectedProvider(provider);
         setApiKeyInput('');
+        setSaudiMode(provider.mode || 'sandbox');
+        setSmsaShipper({
+            shipper_name: '',
+            shipper_phone: '',
+            shipper_city: 'Riyadh',
+            shipper_address: '',
+        });
         setAramexForm({
             account_number: '',
             user_name: '',
             password: '',
             account_pin: '',
-            account_entity: 'CAI',
+            account_entity: provider.id === 'aramex_ksa' ? 'RUH' : 'CAI',
         });
         setJntForm({
             customer_code: '',
@@ -103,16 +119,22 @@ export default function ShippingGatewaysIndex({ providers = [], autoDispatch = {
 
         setLoading(true);
 
-        if (selectedProvider.connect_type === 'bosta_api' || selectedProvider.connect_type === 'api_key') {
+        if (selectedProvider.connect_type === 'bosta_api' || selectedProvider.connect_type === 'api_key' || selectedProvider.connect_type === 'saudi_api') {
             router.post('/admin/shipping-gateways/connect-api-key', {
                 provider: selectedProvider.id,
                 api_key: apiKeyInput,
+                mode: selectedProvider.connect_type === 'saudi_api' ? saudiMode : 'live',
+                ...(selectedProvider.id === 'smsa' ? smsaShipper : {}),
             }, {
                 onFinish: () => setLoading(false),
                 onSuccess: () => setSelectedProvider(null),
             });
-        } else if (selectedProvider.connect_type === 'aramex_api') {
-            router.post('/admin/shipping-gateways/connect-aramex', aramexForm, {
+        } else if (selectedProvider.connect_type === 'aramex_api' || selectedProvider.connect_type === 'aramex_ksa_api') {
+            router.post('/admin/shipping-gateways/connect-aramex', {
+                ...aramexForm,
+                provider: selectedProvider.id,
+                mode: selectedProvider.id === 'aramex_ksa' ? saudiMode : 'live',
+            }, {
                 onFinish: () => setLoading(false),
                 onSuccess: () => setSelectedProvider(null),
             });
@@ -523,6 +545,141 @@ export default function ShippingGatewaysIndex({ providers = [], autoDispatch = {
                                             onChange={(e) => setAramexForm({ ...aramexForm, account_entity: e.target.value })}
                                             placeholder="CAI (القاهرة)"
                                             className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-mono focus:ring-2 focus:ring-indigo-500 dir-ltr text-left"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* SAUDI SHIPPING: SMSA & REDBOX */}
+                            {(selectedProvider.id === 'smsa' || selectedProvider.id === 'redbox') && (
+                                <div className="space-y-3">
+                                    <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-950 leading-relaxed">
+                                        🧪 يدعم <strong>{selectedProvider.name}</strong> وضع <strong>Sandbox (تجريبي)</strong> للاختبار الفوري وإصدار بوالص تجريبية بدون حساب مسبق.
+                                    </div>
+
+                                    <div className="flex items-center justify-between p-3 bg-gray-50 rounded-xl border border-gray-200">
+                                        <span className="text-xs font-bold text-gray-800">وضع التشغيل (Sandbox / Live)</span>
+                                        <select
+                                            value={saudiMode}
+                                            onChange={(e) => setSaudiMode(e.target.value)}
+                                            className="px-3 py-1.5 border border-gray-300 rounded-xl text-xs font-bold bg-white"
+                                        >
+                                            <option value="sandbox">Sandbox (تجريبي)</option>
+                                            <option value="live">Live (حقيقي)</option>
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-gray-700 mb-1">
+                                            مفتاح الـ API / Passkey {saudiMode === 'live' && <span className="text-red-500">*</span>}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            required={saudiMode === 'live'}
+                                            value={apiKeyInput}
+                                            onChange={(e) => setApiKeyInput(e.target.value)}
+                                            placeholder={saudiMode === 'sandbox' ? 'اتركه فارغاً للتجربة الفورية أو أدخل مفتاح Sandbox' : 'أدخل مفتاح API الحقيقي...'}
+                                            className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-sm font-mono dir-ltr text-left"
+                                        />
+                                    </div>
+
+                                    {selectedProvider.id === 'smsa' && (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            <div>
+                                                <label className="block text-[11px] font-semibold text-gray-700 mb-1">اسم المرسل (اختياري)</label>
+                                                <input
+                                                    type="text"
+                                                    value={smsaShipper.shipper_name}
+                                                    onChange={(e) => setSmsaShipper({ ...smsaShipper, shipper_name: e.target.value })}
+                                                    placeholder="اسم المتجر"
+                                                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[11px] font-semibold text-gray-700 mb-1">مدينة الاستلام (اختياري)</label>
+                                                <input
+                                                    type="text"
+                                                    value={smsaShipper.shipper_city}
+                                                    onChange={(e) => setSmsaShipper({ ...smsaShipper, shipper_city: e.target.value })}
+                                                    placeholder="Riyadh"
+                                                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs dir-ltr text-left"
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* ARAMEX KSA API MODAL */}
+                            {selectedProvider.id === 'aramex_ksa' && (
+                                <div className="space-y-3">
+                                    <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-950 leading-relaxed">
+                                        🧪 يدعم <strong>أرامكس السعودية</strong> وضع <strong>Sandbox (تجريبي)</strong> للاختبار الفوري بدون اشتراط حساب مسبق.
+                                    </div>
+
+                                    <div className="flex items-center justify-between p-3 bg-gray-50 rounded-xl border border-gray-200">
+                                        <span className="text-xs font-bold text-gray-800">وضع التشغيل (Sandbox / Live)</span>
+                                        <select
+                                            value={saudiMode}
+                                            onChange={(e) => setSaudiMode(e.target.value)}
+                                            className="px-3 py-1.5 border border-gray-300 rounded-xl text-xs font-bold bg-white"
+                                        >
+                                            <option value="sandbox">Sandbox (تجريبي)</option>
+                                            <option value="live">Live (حقيقي)</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Account Number</label>
+                                            <input
+                                                type="text"
+                                                required={saudiMode === 'live'}
+                                                value={aramexForm.account_number}
+                                                onChange={(e) => setAramexForm({ ...aramexForm, account_number: e.target.value })}
+                                                placeholder="رقم الحساب"
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono dir-ltr text-left"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Account Entity</label>
+                                            <input
+                                                type="text"
+                                                value={aramexForm.account_entity}
+                                                onChange={(e) => setAramexForm({ ...aramexForm, account_entity: e.target.value })}
+                                                placeholder="RUH"
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono dir-ltr text-left"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">User Name</label>
+                                            <input
+                                                type="text"
+                                                required={saudiMode === 'live'}
+                                                value={aramexForm.user_name}
+                                                onChange={(e) => setAramexForm({ ...aramexForm, user_name: e.target.value })}
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono dir-ltr text-left"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Password</label>
+                                            <input
+                                                type="password"
+                                                required={saudiMode === 'live'}
+                                                value={aramexForm.password}
+                                                onChange={(e) => setAramexForm({ ...aramexForm, password: e.target.value })}
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono dir-ltr text-left"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-gray-700 mb-1">Account PIN</label>
+                                        <input
+                                            type="text"
+                                            required={saudiMode === 'live'}
+                                            value={aramexForm.account_pin}
+                                            onChange={(e) => setAramexForm({ ...aramexForm, account_pin: e.target.value })}
+                                            className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono dir-ltr text-left"
                                         />
                                     </div>
                                 </div>

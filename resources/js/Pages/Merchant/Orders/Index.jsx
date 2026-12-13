@@ -10,6 +10,9 @@ export default function OrdersIndex({
     productsList,
     shippingGateways,
     wallet_balance,
+    walletCurrency = 'EGP',
+    baseCurrency = 'EGP',
+    vatEnabled = false,
     isSubscriptionExpired,
     filters
 }) {
@@ -352,8 +355,14 @@ export default function OrdersIndex({
         );
     };
 
-    const formatCurrency = (amount) => {
-        return Math.round(Number(amount)).toLocaleString('en-US') + ' ج.م';
+    const formatCurrency = (amount, currencyCode = baseCurrency) => {
+        const num = Number(amount || 0);
+        const code = (currencyCode || 'EGP').toUpperCase();
+        const symbols = { EGP: 'ج.م', SAR: 'ر.س', USD: '$' };
+        const formatted = code === 'USD'
+            ? num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : Math.round(num).toLocaleString('en-US');
+        return code === 'USD' ? `$${formatted}` : `${formatted} ${symbols[code] || code}`;
     };
 
     const formatDate = (dateStr) => {
@@ -954,7 +963,12 @@ export default function OrdersIndex({
                                                 </div>
                                             </td>
                                             <td className="px-4 py-4 font-extrabold text-indigo-600">
-                                                {formatCurrency(order.total)}
+                                                <div>{formatCurrency(order.total, order.currency || baseCurrency)}</div>
+                                                {order.currency && order.base_currency && order.currency !== order.base_currency && order.base_total != null && (
+                                                    <div className="text-[11px] font-semibold text-gray-500 mt-0.5">
+                                                        ≈ {formatCurrency(order.base_total, order.base_currency)}
+                                                    </div>
+                                                )}
                                             </td>
                                             <td className="px-4 py-4 text-xs text-gray-500 whitespace-nowrap">
                                                 {formatDate(order.created_at)}
@@ -984,9 +998,10 @@ export default function OrdersIndex({
                                                             href={`/admin/orders/${order.id}/invoice`}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
-                                                            className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-lg text-xs font-bold hover:bg-gray-200 transition-colors"
+                                                            className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-lg text-xs font-bold hover:bg-gray-200 transition-colors whitespace-nowrap"
+                                                            title="طباعة الفاتورة الضريبية المبسطة بباركود ZATCA"
                                                         >
-                                                            الفاتورة
+                                                            {(vatEnabled || Number(order.vat_amount) > 0) ? '🧾 فاتورة ZATCA' : 'الفاتورة'}
                                                         </a>
                                                     )}
                                                 </div>

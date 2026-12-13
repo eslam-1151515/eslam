@@ -236,16 +236,27 @@
                     {{ $order->payment_method === 'cod' ? 'الدفع عند الاستلام' : 'تحويل إلكتروني' }}
                 </span>
             </div>
+            @php
+                $currSvc = app(\App\Services\CurrencyService::class);
+                $ordCurr = $order->currency ?? ($tenant->base_currency ?? 'EGP');
+                $fmtOrd = fn($amt) => $currSvc->format((float) $amt, $ordCurr, true);
+            @endphp
             @if($order->shipping_cost > 0)
             <div class="detail-row">
                 <span class="detail-label">الشحن</span>
-                <span class="detail-value">{{ number_format($order->shipping_cost, 0) }} ج.م</span>
+                <span class="detail-value">{!! $fmtOrd($order->shipping_cost) !!}</span>
+            </div>
+            @endif
+            @if((float)($order->vat_amount ?? 0) > 0)
+            <div class="detail-row">
+                <span class="detail-label">ضريبة القيمة المضافة ({{ number_format((float)($order->vat_rate ?? 15), 0) }}%)</span>
+                <span class="detail-value">{!! $fmtOrd($order->vat_amount) !!}</span>
             </div>
             @endif
             <div class="detail-row">
                 <span class="detail-label">الإجمالي</span>
                 <span class="detail-value" style="color:var(--primary); font-size:1rem;">
-                    {{ number_format($order->total, 0) }} ج.م
+                    {!! $fmtOrd($order->total) !!}
                 </span>
             </div>
             <div class="detail-row">
@@ -266,7 +277,7 @@
             @foreach($items as $item)
             <div class="item-entry">
                 <span>{{ $item['name'] }} <span style="color:#888;">× {{ $item['quantity'] }}</span></span>
-                <span style="font-weight:700;">{{ number_format($item['total'] ?? ($item['price'] * $item['quantity']), 0) }} ج.م</span>
+                <span style="font-weight:700;">{!! $fmtOrd($item['total'] ?? ($item['price'] * $item['quantity'])) !!}</span>
             </div>
             @endforeach
         </div>
@@ -276,9 +287,31 @@
         @if($order->payment_method === 'transfer')
         <div class="transfer-box">
             <strong>📲 لإتمام الدفع:</strong><br>
-            حوّل المبلغ <strong>{{ number_format($order->total, 0) }} ج.م</strong> إلى:<br>
+            حوّل المبلغ <strong>{!! $fmtOrd($order->total) !!}</strong> إلى:<br>
             <strong>01066571999</strong> (InstaPay / فودافون كاش)<br>
             وأرسل صورة الإيصال مع رقم الطلب على الواتساب.
+        </div>
+        @endif
+
+        @if(!empty($zatcaQr))
+        <div style="margin-top:1.5rem;padding:1.25rem;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc;text-align:center;">
+            <div style="font-weight:800;font-size:0.95rem;color:#0f172a;margin-bottom:0.35rem;">فاتورة ضريبية مبسطة (ZATCA)</div>
+            @if(!empty($tenant?->vat_number))
+                <div style="font-size:0.8rem;color:#475569;margin-bottom:0.75rem;">الرقم الضريبي: <strong dir="ltr">{{ $tenant->vat_number }}</strong></div>
+            @endif
+            <div id="zatca-qr-box" style="display:inline-flex;padding:8px;background:#fff;border-radius:10px;border:1px solid #e2e8f0;"></div>
+            <div style="margin-top:0.5rem;">
+                <a href="{{ url('/orders/' . $order->id . '/invoice') }}" target="_blank" style="font-size:0.82rem;font-weight:700;color:var(--primary);text-decoration:underline;">طباعة الفاتورة الضريبية</a>
+            </div>
+            <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+            <script>
+                document.addEventListener('DOMContentLoaded', function() {
+                    var el = document.getElementById('zatca-qr-box');
+                    if (el && typeof QRCode !== 'undefined') {
+                        new QRCode(el, { text: @json($zatcaQr), width: 128, height: 128, correctLevel: QRCode.CorrectLevel.M });
+                    }
+                });
+            </script>
         </div>
         @endif
 

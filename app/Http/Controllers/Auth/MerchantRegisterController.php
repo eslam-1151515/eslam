@@ -70,10 +70,21 @@ class MerchantRegisterController extends Controller
     public function register(Request $request): RedirectResponse
     {
         $isGoogle = session()->has('google_user') || $request->boolean('is_google');
+        $countryCode = strtoupper((string) $request->input('country_code', 'EG'));
+        if (!in_array($countryCode, ['EG', 'SA', 'INTL'], true)) {
+            $countryCode = 'EG';
+        }
+
+        $phoneRule = match ($countryCode) {
+            'SA' => ['required', 'string', 'regex:/^(?:\+?966|0)?5[0-9]{8}$/'],
+            'INTL' => ['required', 'string', 'regex:/^\+?[0-9\s\-]{7,20}$/'],
+            default => ['required', new \App\Rules\EgyptianPhone(null, null, true)],
+        };
 
         $rules = [
             'name' => ['required', 'string', 'max:255'],
-            'phone' => ['required', new \App\Rules\EgyptianPhone(null, null, true)],
+            'country_code' => ['nullable', 'in:EG,SA,INTL'],
+            'phone' => $phoneRule,
             'store_name' => ['required', 'string', 'max:255'],
             'slug' => ['required', 'string', 'alpha_dash', 'max:255', 'unique:tenants,slug'],
             'activity' => ['nullable', 'string', 'max:255'],
@@ -95,11 +106,21 @@ class MerchantRegisterController extends Controller
             'password.confirmed' => 'تأكيد كلمة المرور غير متطابق.',
         ]);
 
-        $user = DB::transaction(function () use ($request, $isGoogle) {
+        $user = DB::transaction(function () use ($request, $isGoogle, $countryCode) {
             $email = $isGoogle ? session('google_user.email', $request->email) : $request->email;
             $password = $request->filled('password')
                 ? Hash::make($request->password)
                 : Hash::make(Str::random(24));
+
+            [$baseCurrency, $walletCurrency, $enabledCurrencies] = match ($countryCode) {
+                'SA' => ['SAR', 'USD', ['SAR', 'USD', 'EGP']],
+                'INTL' => ['USD', 'USD', ['USD', 'SAR', 'EGP']],
+                default => ['EGP', 'EGP', ['EGP', 'SAR', 'USD']],
+            };
+
+            $openingGift = ($walletCurrency === 'USD')
+                ? (float) \App\Models\Setting::getGlobal('opening_gift_usd', 2.00)
+                : (float) \App\Models\Setting::getGlobal('opening_gift_egp', 100.00);
 
             // 1. Create Tenant (Store)
             $tenant = Tenant::create([
@@ -107,15 +128,21 @@ class MerchantRegisterController extends Controller
                 'name' => $request->store_name,
                 'slug' => strtolower($request->slug),
                 'phone' => $request->phone,
+                'country_code' => $countryCode,
+                'base_currency' => $baseCurrency,
+                'wallet_currency' => $walletCurrency,
+                'enabled_currencies' => $enabledCurrencies,
+                'auto_detect_currency' => true,
                 'email' => $email,
                 'subscription_status' => 'trial',
                 'trial_ends_at' => null,
                 'subscription_ends_at' => null,
-                'wallet_balance' => 100.00,
+                'wallet_balance' => $openingGift,
                 'is_active' => true,
                 'settings' => [
                     'activity' => $request->activity ?? 'تجارة عامة',
                     'phone' => $request->phone,
+                    'country_code' => $countryCode,
                 ],
             ]);
 
@@ -135,23 +162,31 @@ class MerchantRegisterController extends Controller
 
                 \App\Models\WalletTransaction::create([
                     'tenant_id'   => $tenant->id,
-                    'amount'      => 100.00,
+                    'amount'      => $openingGift,
                     'type'        => 'credit',
                     'description' => 'رصيد هدية افتتاحي عند التسجيل 🎁',
                     'created_by'  => null,
                 ]);
 
-                // تفعيل خدمة التأكيد التلقائي عبر الواتساب افتراضياً لتستفيد من الرصيد الافتتاحي 100 ج
+                // تفعيل خدمة التأكيد التلقائي عبر الواتساب افتراضياً للاستفادة من الرصيد الافتتاحي
                 \App\Models\Setting::set('auto_confirm_enabled', true, 'auto_confirm', $tenant->id);
             }
 
             // Save phone and whatsapp to settings table if provided
             if (!empty($request->phone)) {
-                $whatsapp = $request->phone;
-                if (str_starts_with($whatsapp, '0')) {
-                    $whatsapp = '2' . substr($whatsapp, 1);
-                } elseif (!str_starts_with($whatsapp, '20') && strlen($whatsapp) === 10) {
-                    $whatsapp = '2' . $whatsapp;
+                $whatsapp = preg_replace('/[^0-9]/', '', (string) $request->phone);
+                if ($countryCode === 'SA') {
+                    if (str_starts_with($whatsapp, '05')) {
+                        $whatsapp = '966' . substr($whatsapp, 1);
+                    } elseif (strlen($whatsapp) === 9 && str_starts_with($whatsapp, '5')) {
+                        $whatsapp = '966' . $whatsapp;
+                    }
+                } elseif ($countryCode === 'EG') {
+                    if (str_starts_with($whatsapp, '0')) {
+                        $whatsapp = '2' . $whatsapp;
+                    } elseif (!str_starts_with($whatsapp, '20') && strlen($whatsapp) === 10) {
+                        $whatsapp = '20' . $whatsapp;
+                    }
                 }
                 \App\Models\Setting::set('phone', $request->phone, 'general', $tenant->id);
                 \App\Models\Setting::set('whatsapp', $whatsapp, 'general', $tenant->id);

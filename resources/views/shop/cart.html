@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="ar" dir="rtl">
 
 <head>
@@ -626,6 +626,7 @@
     }
 
     function fmt(n) {
+      if (window.StoreCurrency) return window.StoreCurrency.format(n, undefined, false);
       return new Intl.NumberFormat('en-EG', { maximumFractionDigits: 0 }).format(Math.round(parseFloat(n || 0))) + ' EGP';
     }
 

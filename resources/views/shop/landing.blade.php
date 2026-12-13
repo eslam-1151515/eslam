@@ -1250,6 +1250,28 @@
     </style>
 </head>
 <body class="template-{{ $landingPage->template ?? 'classic' }}">
+@php
+    $currSvc = app(\App\Services\CurrencyService::class);
+    $lpActiveCurr = $activeCurrency ?? $currSvc->normalizeCurrency(session('store_currency') ?? ($tenant->base_currency ?? 'EGP'));
+    $lpBaseCurr = $baseCurrency ?? $currSvc->normalizeCurrency($tenant->base_currency ?? 'EGP');
+    $lpEnabledCurrs = $enabledCurrencies ?? $currSvc->getTenantEnabledCurrencies($tenant ?? null);
+    $lpRates = $exchangeRates ?? $currSvc->getExchangeRates($tenant ?? null);
+    $lpCurrsMeta = $currenciesMeta ?? $currSvc->getSupportedCurrencies();
+    $lpCurrSymbol = $lpCurrsMeta[$lpActiveCurr]['symbol'] ?? $lpActiveCurr;
+    $lpVatEnabled = (bool) ($vatEnabled ?? ($tenant->vat_enabled ?? false));
+    $lpVatRate = (float) ($vatRate ?? ($tenant->vat_rate ?? 15.00));
+    $lpCountryCode = $countryCode ?? ($tenant->country_code ?? 'EG');
+@endphp
+@if(count($lpEnabledCurrs) > 1)
+<div style="position:fixed;top:14px;left:14px;z-index:9999;background:rgba(15,23,42,0.9);backdrop-filter:blur(8px);padding:5px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;box-shadow:0 4px 16px rgba(0,0,0,0.2);">
+    @foreach($lpEnabledCurrs as $cCode)
+        @php $cMeta = $lpCurrsMeta[$cCode] ?? ['flag' => '', 'symbol' => $cCode]; @endphp
+        <button type="button" onclick="switchLandingCurrency('{{ $cCode }}')" style="border:none;border-radius:999px;padding:4px 9px;font-family:inherit;font-size:0.78rem;font-weight:700;cursor:pointer;background:{{ $lpActiveCurr === $cCode ? '#fff' : 'transparent' }};color:{{ $lpActiveCurr === $cCode ? '#0f172a' : '#e2e8f0' }};">
+            {{ $cMeta['flag'] }} {{ $cMeta['symbol'] }}
+        </button>
+    @endforeach
+</div>
+@endif
 
     <!-- Urgency Top Bar -->
     <div class="urgency-bar" role="alert" aria-live="assertive">
@@ -1338,7 +1360,7 @@
                 $pPrice = $pData['price'] ?? ($section['custom_price'] ?? 0);
                 $pOldPrice = $pData['original_price'] ?? ($section['original_price'] ?? 0);
                 $pImg = $pData['image_url'] ?? ($section['image'] ?? '');
-                $curr = $section['currency'] ?? 'ج.م';
+                $curr = $lpCurrSymbol;
                 $features = $section['features'] ?? [];
                 
                 $discountPercent = 0;
@@ -1564,7 +1586,7 @@
                                         <input type="radio" name="qty_tier" value="2" onclick="selectQtyTier(2, {{ $showcaseProduct['price'] * 2 * 0.9 }}, 'عرض قطعتين (خصم 10%)')">
                                         <div class="tier-info">
                                             <span class="title">عرض قطعتين (خصم 10%)</span>
-                                            <span class="desc">وفر {{ number_format($showcaseProduct['price'] * 2 * 0.1) }} ج.م + شحن مجاني!</span>
+                                            <span class="desc">وفر {{ number_format($showcaseProduct['price'] * 2 * 0.1) }} {{ $curr }} + شحن مجاني!</span>
                                         </div>
                                         <div class="tier-price">
                                             <strong>{{ number_format($showcaseProduct['price'] * 2 * 0.9) }}</strong> {{ $curr }}
@@ -1574,7 +1596,7 @@
                                         <input type="radio" name="qty_tier" value="3" onclick="selectQtyTier(3, {{ $showcaseProduct['price'] * 3 * 0.8 }}, 'عرض 3 قطع (خصم 20%)')">
                                         <div class="tier-info">
                                             <span class="title">عرض 3 قطع (خصم 20% - الأكثر طلباً)</span>
-                                            <span class="desc">وفر {{ number_format($showcaseProduct['price'] * 3 * 0.2) }} ج.م + شحن مجاني!</span>
+                                            <span class="desc">وفر {{ number_format($showcaseProduct['price'] * 3 * 0.2) }} {{ $curr }} + شحن مجاني!</span>
                                         </div>
                                         <div class="tier-price">
                                             <strong>{{ number_format($showcaseProduct['price'] * 3 * 0.8) }}</strong> {{ $curr }}
@@ -1591,15 +1613,16 @@
                         
                         <div class="form-group">
                             <label for="customer_phone"><i class="fa-solid fa-phone"></i> رقم الهاتف الجوال (يفضل واتساب) <span style="color: red;">*</span></label>
-                            <input type="tel" id="customer_phone" name="customer_phone" placeholder="مثال: 01012345678" required>
+                            <input type="tel" id="customer_phone" name="customer_phone" placeholder="{{ $lpCountryCode === 'SA' ? 'مثال: +966501234567 أو 0501234567' : 'مثال: 01012345678 أو +966501234567' }}" required>
                         </div>
 
                         <div class="form-group">
-                            <label for="governorate_id"><i class="fa-solid fa-map-location-dot"></i> المحافظة <span style="color: red;">*</span></label>
+                            <label for="governorate_id"><i class="fa-solid fa-map-location-dot"></i> المحافظة / المنطقة <span style="color: red;">*</span></label>
                             <select id="governorate_id" name="governorate_id" required onchange="handleGovernorateChange(this)">
-                                <option value="" data-shipping="0">-- اختر محافظة الشحن --</option>
+                                <option value="" data-shipping="0">-- اختر منطقة الشحن --</option>
                                 @foreach ($governorates as $gov)
-                                    <option value="{{ $gov->id }}" data-shipping="{{ $gov->price }}">{{ $gov->name }} (+{{ $gov->price }} ج.م شحن)</option>
+                                    @php $convGovPrice = $gov->price > 0 ? $currSvc->convert((float)$gov->price, $lpBaseCurr, $lpActiveCurr, $tenant ?? null) : 0; @endphp
+                                    <option value="{{ $gov->id }}" data-shipping="{{ $convGovPrice }}">{{ $gov->name }} ({{ $convGovPrice > 0 ? '+' . $convGovPrice . ' ' . $lpCurrSymbol . ' شحن' : 'شحن مجاني' }})</option>
                                 @endforeach
                             </select>
                         </div>
@@ -1619,15 +1642,21 @@
                             <h4 class="invoice-title">ملخص حساب الفاتورة</h4>
                             <div class="invoice-row">
                                 <span>السعر:</span>
-                                <strong id="invoice-subtotal">0 ج.م</strong>
+                                <strong id="invoice-subtotal">0 {{ $lpCurrSymbol }}</strong>
                             </div>
+                            @if($lpVatEnabled)
+                            <div class="invoice-row">
+                                <span>ضريبة القيمة المضافة ({{ $lpVatRate }}%):</span>
+                                <strong id="invoice-vat">0 {{ $lpCurrSymbol }}</strong>
+                            </div>
+                            @endif
                             <div class="invoice-row">
                                 <span>الشحن:</span>
-                                <strong id="invoice-shipping">0 ج.م</strong>
+                                <strong id="invoice-shipping">0 {{ $lpCurrSymbol }}</strong>
                             </div>
                             <div class="invoice-row total">
                                 <span>الإجمالي:</span>
-                                <strong id="invoice-total">0 ج.م</strong>
+                                <strong id="invoice-total">0 {{ $lpCurrSymbol }}</strong>
                             </div>
                         </div>
 
@@ -1654,7 +1683,7 @@
         $stickyPrice = 'أفضل سعر';
         foreach ($sections as $s) {
             if (($s['type'] ?? '') === 'product_showcase') {
-                $stickyPrice = number_format($s['product_data']['price'] ?? ($s['custom_price'] ?? 0)) . ' ' . ($s['currency'] ?? 'ج.م');
+                $stickyPrice = number_format($s['product_data']['price'] ?? ($s['custom_price'] ?? 0)) . ' ' . $lpCurrSymbol;
                 break;
             }
         }
@@ -1883,19 +1912,46 @@
                     shippingVal = 0;
                 } else {
                     shippingVal = parseFloat(window.shippingGovernoratePrice || 0);
-                    shippingText = shippingVal > 0 ? (shippingVal.toLocaleString() + ' ج.م') : 'شحن مجاني';
+                    shippingText = shippingVal > 0 ? fmtLanding(shippingVal) : 'شحن مجاني';
                 }
             }
 
-            const totalVal = subtotalVal + shippingVal;
+            const vatEnabled = @json($lpVatEnabled);
+            const vatRate = @json($lpVatRate);
+            const vatVal = vatEnabled ? (window.lpActiveCurr === 'USD' ? Math.round(subtotalVal * (vatRate / 100) * 100) / 100 : Math.round(subtotalVal * (vatRate / 100))) : 0;
+            const totalVal = subtotalVal + vatVal + shippingVal;
 
             const subtotalEl = document.getElementById('invoice-subtotal');
+            const vatEl = document.getElementById('invoice-vat');
             const shippingEl = document.getElementById('invoice-shipping');
             const totalEl = document.getElementById('invoice-total');
 
-            if (subtotalEl) subtotalEl.innerText = subtotalVal.toLocaleString() + ' ج.م';
+            if (subtotalEl) subtotalEl.innerText = fmtLanding(subtotalVal);
+            if (vatEl) vatEl.innerText = fmtLanding(vatVal);
             if (shippingEl) shippingEl.innerText = shippingText;
-            if (totalEl) totalEl.innerText = totalVal.toLocaleString() + ' ج.م';
+            if (totalEl) totalEl.innerText = fmtLanding(totalVal);
+        }
+
+        window.lpActiveCurr = @json($lpActiveCurr);
+        window.lpCurrSymbol = @json($lpCurrSymbol);
+        function fmtLanding(v) {
+            const num = window.lpActiveCurr === 'USD' ? Math.round(Number(v || 0) * 100) / 100 : Math.round(Number(v || 0));
+            if (window.lpActiveCurr === 'USD') return '$' + num.toLocaleString('en-US', { maximumFractionDigits: 2 });
+            return num.toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' ' + window.lpCurrSymbol;
+        }
+        async function switchLandingCurrency(code) {
+            try {
+                await fetch('/api/currency/switch', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || ''
+                    },
+                    body: JSON.stringify({ currency: code })
+                });
+            } catch (e) {}
+            window.location.reload();
         }
 
         // Initialize variants and invoice on load
@@ -1972,19 +2028,23 @@
                 }
             }
 
-            // 2. Phone Validation
-            let phone = form.customer_phone.value.trim().replace(/\s+/g, '');
+            // 2. Phone Validation (Egypt +20 / 01, Saudi +966 / 05, International)
+            let phone = form.customer_phone.value.trim().replace(/[\s\-]+/g, '');
             if (phone.startsWith('+201')) {
                 phone = phone.substring(2);
             } else if (phone.startsWith('201')) {
                 phone = '0' + phone.substring(1);
             } else if (phone.startsWith('00201')) {
                 phone = phone.substring(4);
+            } else if (phone.startsWith('00966')) {
+                phone = '+966' + phone.substring(5);
+            } else if (phone.startsWith('9665') && phone.length === 12) {
+                phone = '+966' + phone.substring(3);
             }
 
-            const phoneRegex = /^01[0125]\d{8}$/;
+            const phoneRegex = /^(01[0125]\d{8}|(?:\+?966|0)?5\d{8}|\+?[0-9]{7,15})$/;
             if (!phoneRegex.test(phone)) {
-                alert('يرجى إدخال رقم هاتف مصري صحيح مكون من 11 رقم ويبدأ بـ 01 (مثال: 01012345678).');
+                alert('يرجى إدخال رقم هاتف صحيح (مصري مثل 01012345678 أو سعودي مثل +966501234567).');
                 form.customer_phone.focus();
                 return;
             }
@@ -2031,6 +2091,7 @@
                 customer_address: form.customer_address.value,
                 governorate_id: form.governorate_id.value,
                 payment_method: 'cod',
+                currency: window.lpActiveCurr,
                 items: items,
                 notes: finalNotes
             };

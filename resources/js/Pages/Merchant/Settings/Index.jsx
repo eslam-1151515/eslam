@@ -27,6 +27,13 @@ export default function SettingsIndex({ settings }) {
         address: settings.address || '',
         logo: null,
         main_categories: settings.main_categories || [],
+        base_currency: settings.base_currency || 'EGP',
+        enabled_currencies: settings.enabled_currencies || ['EGP', 'SAR', 'USD'],
+        exchange_rates: settings.exchange_rates || { USD: 1, SAR: 3.75, EGP: 50 },
+        auto_detect_currency: settings.auto_detect_currency !== undefined ? Boolean(settings.auto_detect_currency) : true,
+        vat_enabled: settings.vat_enabled !== undefined ? Boolean(settings.vat_enabled) : false,
+        vat_rate: settings.vat_rate !== undefined ? settings.vat_rate : 15,
+        vat_number: settings.vat_number || '',
     });
 
     useEffect(() => {
@@ -51,6 +58,8 @@ export default function SettingsIndex({ settings }) {
                 return Boolean(errors.logo);
             case 'categories':
                 return Boolean(Object.keys(errors).some(k => k.startsWith('main_categories')));
+            case 'currency':
+                return Boolean(errors.base_currency || errors.enabled_currencies || errors['exchange_rates.SAR'] || errors['exchange_rates.EGP'] || errors.vat_number || errors.vat_rate);
             default:
                 return false;
         }
@@ -164,6 +173,8 @@ export default function SettingsIndex({ settings }) {
                     setActiveTab('logo');
                 } else if (errorKeys.some(k => k.startsWith('main_categories'))) {
                     setActiveTab('categories');
+                } else if (errorKeys.some(k => ['base_currency', 'enabled_currencies', 'auto_detect_currency', 'vat_enabled', 'vat_rate', 'vat_number'].includes(k) || k.startsWith('exchange_rates'))) {
+                    setActiveTab('currency');
                 }
             },
             onSuccess: () => {
@@ -273,6 +284,25 @@ export default function SettingsIndex({ settings }) {
                                 <span>⚙️</span>
                                 <span>الإعدادات العامة</span>
                                 {tabHasErrors('general') && (
+                                    <span className="relative flex h-2.5 w-2.5 mr-auto">
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+                                    </span>
+                                )}
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('currency')}
+                                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all text-right w-full cursor-pointer relative ${
+                                    activeTab === 'currency'
+                                        ? 'bg-orange-50 text-orange-600 shadow-sm'
+                                        : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                                }`}
+                            >
+                                <span>💱</span>
+                                <span>العملات والضريبة</span>
+                                {tabHasErrors('currency') && (
                                     <span className="relative flex h-2.5 w-2.5 mr-auto">
                                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
                                         <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
@@ -695,6 +725,207 @@ export default function SettingsIndex({ settings }) {
                                                     لا يوجد شعار حالياً
                                                 </div>
                                             )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Tab 6: Currency & Saudi VAT */}
+                            {activeTab === 'currency' && (
+                                <div className="space-y-6 animate-in fade-in duration-200">
+                                    <div className="border-b pb-3">
+                                        <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                                            <span>💱</span> إعدادات العملات وضريبة القيمة المضافة
+                                        </h3>
+                                        <p className="text-xs text-gray-500 mt-1">
+                                            تحكم في عملة المتجر الأساسية، العملات المتاحة للعملاء، أسعار الصرف، وإعدادات الضريبة السعودية (ZATCA).
+                                        </p>
+                                    </div>
+
+                                    {/* Base Currency & Auto Detect */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <div>
+                                            <label className="block text-sm font-bold text-gray-700 mb-2">عملة المتجر الأساسية</label>
+                                            <select
+                                                value={data.base_currency}
+                                                onChange={(e) => {
+                                                    const nextBase = e.target.value;
+                                                    const list = Array.isArray(data.enabled_currencies) ? data.enabled_currencies : [];
+                                                    const nextEnabled = list.includes(nextBase) ? list : [nextBase, ...list];
+                                                    setData(prev => ({
+                                                        ...prev,
+                                                        base_currency: nextBase,
+                                                        enabled_currencies: nextEnabled,
+                                                    }));
+                                                }}
+                                                className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
+                                            >
+                                                <option value="EGP">🇪🇬 جنيه مصري (EGP)</option>
+                                                <option value="SAR">🇸🇦 ريال سعودي (SAR)</option>
+                                                <option value="USD">🇺🇸 دولار أمريكي (USD)</option>
+                                            </select>
+                                            <p className="text-xs text-gray-400 mt-1.5">العملة التي تدخل بها أسعار منتجاتك وتُحسب بها تقاريرك.</p>
+                                        </div>
+
+                                        <div className="bg-gray-50 rounded-2xl p-4 border border-gray-200 flex items-center justify-between gap-3">
+                                            <div>
+                                                <div className="text-sm font-bold text-gray-800">التحديد التلقائي لعملة الزائر</div>
+                                                <div className="text-xs text-gray-500 mt-0.5">
+                                                    تبديل عملة المتجر تلقائياً بناءً على دولة الزائر (السعودية: ر.س، مصر: ج.م، دولي: $).
+                                                </div>
+                                            </div>
+                                            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                                                <input
+                                                    type="checkbox"
+                                                    className="sr-only peer"
+                                                    checked={Boolean(data.auto_detect_currency)}
+                                                    onChange={(e) => setData('auto_detect_currency', e.target.checked)}
+                                                />
+                                                <div className="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+                                            </label>
+                                        </div>
+                                    </div>
+
+                                    {/* Enabled Currencies */}
+                                    <div className="bg-white border border-gray-200 rounded-2xl p-4 space-y-3">
+                                        <div className="text-sm font-bold text-gray-800">العملات المفعلة في واجهة المتجر</div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                            {[
+                                                { code: 'SAR', label: '🇸🇦 ريال سعودي (SAR)' },
+                                                { code: 'EGP', label: '🇪🇬 جنيه مصري (EGP)' },
+                                                { code: 'USD', label: '🇺🇸 دولار أمريكي (USD)' },
+                                            ].map((curr) => {
+                                                const isBase = data.base_currency === curr.code;
+                                                const isChecked = isBase || (data.enabled_currencies || []).includes(curr.code);
+                                                return (
+                                                    <label
+                                                        key={curr.code}
+                                                        className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                                                            isChecked ? 'border-orange-400 bg-orange-50/50' : 'border-gray-200 bg-gray-50/50'
+                                                        }`}
+                                                    >
+                                                        <span className="text-sm font-bold text-gray-800">{curr.label}</span>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isChecked}
+                                                            disabled={isBase}
+                                                            onChange={(e) => {
+                                                                const list = Array.isArray(data.enabled_currencies) ? [...data.enabled_currencies] : [];
+                                                                if (e.target.checked) {
+                                                                    if (!list.includes(curr.code)) list.push(curr.code);
+                                                                } else {
+                                                                    const idx = list.indexOf(curr.code);
+                                                                    if (idx > -1) list.splice(idx, 1);
+                                                                }
+                                                                setData('enabled_currencies', list);
+                                                            }}
+                                                            className="w-4 h-4 text-orange-600 rounded focus:ring-orange-500"
+                                                        />
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    {/* Exchange Rates */}
+                                    <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 space-y-3">
+                                        <div className="flex items-center justify-between">
+                                            <div>
+                                                <div className="text-sm font-bold text-gray-800">أسعار الصرف المخصصة (مقابل 1 دولار أمريكي USD)</div>
+                                                <div className="text-xs text-gray-500">تُستخدم لتحويل الأسعار تلقائياً للعملات التي لم تحدد لها سعراً يدوياً في المنتج.</div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => setData('exchange_rates', settings.default_exchange_rates || { USD: 1, SAR: 3.75, EGP: 50 })}
+                                                className="text-xs font-bold text-orange-600 hover:underline cursor-pointer"
+                                            >
+                                                استعادة سعر المنصة الافتراضي
+                                            </button>
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-600 mb-1">🇺🇸 الدولار الأمريكي (مرجع)</label>
+                                                <input
+                                                    type="number"
+                                                    value="1"
+                                                    disabled
+                                                    className="w-full px-3 py-2 border border-gray-200 bg-gray-100 rounded-xl text-sm text-gray-500"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-600 mb-1">🇸🇦 1 دولار = كم ريال سعودي؟</label>
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0.01"
+                                                    value={data.exchange_rates?.SAR ?? 3.75}
+                                                    onChange={(e) => setData('exchange_rates', { ...data.exchange_rates, USD: 1, SAR: e.target.value })}
+                                                    className="w-full px-3 py-2 border border-gray-300 bg-white rounded-xl text-sm focus:ring-2 focus:ring-orange-500"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-600 mb-1">🇪🇬 1 دولار = كم جنيه مصري؟</label>
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0.01"
+                                                    value={data.exchange_rates?.EGP ?? 50}
+                                                    onChange={(e) => setData('exchange_rates', { ...data.exchange_rates, USD: 1, EGP: e.target.value })}
+                                                    className="w-full px-3 py-2 border border-gray-300 bg-white rounded-xl text-sm focus:ring-2 focus:ring-orange-500"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Saudi VAT & ZATCA */}
+                                    <div className="bg-emerald-50/50 border border-emerald-200 rounded-2xl p-5 space-y-4">
+                                        <div className="flex items-center justify-between gap-3">
+                                            <div>
+                                                <div className="text-sm font-bold text-emerald-950 flex items-center gap-2">
+                                                    <span>🧾</span> ضريبة القيمة المضافة السعودية (ZATCA)
+                                                </div>
+                                                <div className="text-xs text-emerald-700 mt-0.5">
+                                                    عند التفعيل، تُضاف الضريبة تلقائياً في صفحة الدفع وتظهر الفاتورة الضريبية المبسطة بباركود ZATCA QR.
+                                                </div>
+                                            </div>
+                                            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                                                <input
+                                                    type="checkbox"
+                                                    className="sr-only peer"
+                                                    checked={Boolean(data.vat_enabled)}
+                                                    onChange={(e) => setData('vat_enabled', e.target.checked)}
+                                                />
+                                                <div className="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+                                            </label>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-700 mb-1">نسبة الضريبة (%)</label>
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    max="100"
+                                                    value={data.vat_rate}
+                                                    onChange={(e) => setData('vat_rate', e.target.value)}
+                                                    placeholder="15"
+                                                    className="w-full px-3.5 py-2.5 border border-gray-300 bg-white rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-bold text-gray-700 mb-1">الرقم الضريبي (15 رقم)</label>
+                                                <input
+                                                    type="text"
+                                                    maxLength={15}
+                                                    value={data.vat_number}
+                                                    onChange={(e) => setData('vat_number', e.target.value.replace(/\D/g, ''))}
+                                                    placeholder="300000000000003"
+                                                    dir="ltr"
+                                                    className="w-full px-3.5 py-2.5 border border-gray-300 bg-white rounded-xl text-sm font-mono focus:ring-2 focus:ring-emerald-500"
+                                                />
+                                                {errors.vat_number && <p className="text-xs text-red-600 mt-1">{errors.vat_number}</p>}
+                                            </div>
                                         </div>
                                     </div>
                                 </div>

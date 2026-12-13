@@ -309,11 +309,39 @@
                         </div>
 
                         <div>
-                            <label class="block text-sm font-semibold text-gray-300 mb-2">رقم الهاتف أو الواتساب <span class="text-gray-500 text-xs font-normal">(اختياري)</span></label>
+                            <label class="block text-sm font-semibold text-gray-300 mb-2">الدولة / السوق الرئيسي لمتجرك <span class="text-red-400">*</span></label>
+                            <input type="hidden" name="country_code" :value="form.country_code">
+                            <div class="grid grid-cols-3 gap-2.5">
+                                <button type="button" @click="form.country_code = 'EG'"
+                                        :class="form.country_code === 'EG' ? 'bg-brand-500/20 border-brand-400 text-white' : 'bg-black/40 border-white/10 text-gray-400 hover:border-white/25'"
+                                        class="border rounded-xl p-3 text-center transition">
+                                    <div class="text-xl mb-1">🇪🇬</div>
+                                    <div class="text-xs font-bold">مصر</div>
+                                    <div class="text-[10px] opacity-75">ج.م (EGP)</div>
+                                </button>
+                                <button type="button" @click="form.country_code = 'SA'"
+                                        :class="form.country_code === 'SA' ? 'bg-brand-500/20 border-brand-400 text-white' : 'bg-black/40 border-white/10 text-gray-400 hover:border-white/25'"
+                                        class="border rounded-xl p-3 text-center transition">
+                                    <div class="text-xl mb-1">🇸🇦</div>
+                                    <div class="text-xs font-bold">السعودية</div>
+                                    <div class="text-[10px] opacity-75">ر.س / محفظة $</div>
+                                </button>
+                                <button type="button" @click="form.country_code = 'INTL'"
+                                        :class="form.country_code === 'INTL' ? 'bg-brand-500/20 border-brand-400 text-white' : 'bg-black/40 border-white/10 text-gray-400 hover:border-white/25'"
+                                        class="border rounded-xl p-3 text-center transition">
+                                    <div class="text-xl mb-1">🌍</div>
+                                    <div class="text-xs font-bold">دولة أخرى</div>
+                                    <div class="text-[10px] opacity-75">دولار ($)</div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-semibold text-gray-300 mb-2">رقم الهاتف أو الواتساب <span class="text-red-400">*</span></label>
                             <div class="relative">
-                                <input type="tel" name="phone" x-model="form.phone"
+                                <input type="tel" name="phone" x-model="form.phone" required
                                        class="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3.5 text-white placeholder-gray-500 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 text-sm transition text-left"
-                                       dir="ltr" placeholder="+20 100 000 0000">
+                                       dir="ltr" :placeholder="form.country_code === 'SA' ? '+966 50 000 0000' : (form.country_code === 'INTL' ? '+1 555 000 0000' : '+20 100 000 0000')">
                                 <div class="absolute right-3 top-3.5 text-gray-500">
                                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
                                 </div>
@@ -411,13 +439,13 @@
                                     </div>
                                     <p class="text-xs text-gray-400 mb-4">{{ $plan->description ?? 'باقة ممتازة لإدارة متجرك بكفاءة وسرعة.' }}</p>
                                     <div class="mb-5">
-                                        <span class="text-2xl font-black text-white">{{ number_format($plan->price_monthly ?? 0) }}</span>
-                                        <span class="text-xs text-brand-300 font-semibold"> ج.م / شهر</span>
+                                        <span class="text-2xl font-black text-white" x-text="form.country_code === 'EG' ? '{{ number_format($plan->price_monthly ?? 0) }}' : '${{ number_format(($plan->price_monthly ?? 0) / 50, ($plan->price_monthly ?? 0) > 0 ? 2 : 0) }}'"></span>
+                                        <span class="text-xs text-brand-300 font-semibold" x-text="form.country_code === 'EG' ? ' ج.م / شهر' : ' / شهر'"></span>
                                     </div>
                                     <ul class="space-y-2.5 text-xs text-gray-300 border-t border-white/5 pt-4">
                                         <li class="flex items-center gap-2">
                                             <span class="text-brand-400 font-bold">✓</span>
-                                            <span><strong>100 ج.م</strong> رصيد هدية مجانية</span>
+                                            <span><strong x-text="form.country_code === 'EG' ? '100 ج.م' : '$2'"></strong> رصيد هدية مجانية</span>
                                         </li>
                                         <li class="flex items-center gap-2">
                                             <span class="text-brand-400 font-bold">✓</span>
@@ -605,6 +633,7 @@
                     password: '',
                     password_confirmation: '',
                     name: '{{ old('name', $googleUser['name'] ?? '') }}',
+                    country_code: '{{ old('country_code', 'EG') }}',
                     phone: '{{ old('phone') }}',
                     store_name: '{{ old('store_name') }}',
                     slug: '{{ old('slug') }}',

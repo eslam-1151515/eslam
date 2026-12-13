@@ -35,6 +35,8 @@ class StoreProductRequest extends FormRequest
             'main_image'          => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:20480'],
             'gallery'             => ['nullable', 'array'],
             'gallery.*'           => ['image', 'mimes:jpg,jpeg,png,webp', 'max:20480'],
+            'currency_prices'     => ['nullable', 'array'],
+            'currency_prices.*'   => ['nullable', 'numeric', 'min:0'],
         ];
     }
 

@@ -39,6 +39,7 @@ class RegisteredUserController extends Controller
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             'store_name' => ['required', 'string', 'max:255'],
             'subdomain' => ['required', 'string', 'alpha_dash', 'max:255', 'unique:tenants,slug'],
+            'country_code' => ['nullable', 'in:EG,SA,INTL'],
         ];
 
         $request->validate($rules, [
@@ -51,12 +52,28 @@ class RegisteredUserController extends Controller
             'subdomain.alpha_dash' => 'الرابط يجب أن يحتوي على أحرف وأرقام وشرطات فقط بدون مسافات.',
         ]);
 
-        $user = DB::transaction(function () use ($request) {
+        $countryCode = strtoupper((string) $request->input('country_code', 'EG'));
+        if (!in_array($countryCode, ['EG', 'SA', 'INTL'], true)) {
+            $countryCode = 'EG';
+        }
+
+        $user = DB::transaction(function () use ($request, $countryCode) {
+            [$baseCurrency, $walletCurrency, $enabledCurrencies] = match ($countryCode) {
+                'SA' => ['SAR', 'USD', ['SAR', 'USD', 'EGP']],
+                'INTL' => ['USD', 'USD', ['USD', 'SAR', 'EGP']],
+                default => ['EGP', 'EGP', ['EGP', 'SAR', 'USD']],
+            };
+
             // 1. Create Tenant (Store)
             $tenant = Tenant::create([
                 'uuid' => (string) \Illuminate\Support\Str::uuid(),
                 'name' => $request->store_name,
                 'slug' => strtolower($request->subdomain),
+                'country_code' => $countryCode,
+                'base_currency' => $baseCurrency,
+                'wallet_currency' => $walletCurrency,
+                'enabled_currencies' => $enabledCurrencies,
+                'auto_detect_currency' => true,
                 'is_active' => true,
             ]);
 

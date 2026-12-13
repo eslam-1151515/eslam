@@ -7,6 +7,8 @@ use App\Models\Product;
 use App\Models\Category;
 use App\Models\ProductImage;
 use App\Models\ProductRecommendation;
+use App\Models\Tenant;
+use App\Services\CurrencyService;
 use Illuminate\Http\Request;
 use App\Http\Requests\StoreProductRequest;
 use App\Http\Requests\UpdateProductRequest;
@@ -67,11 +69,18 @@ class ProductController extends Controller
         }
 
         $allProducts = Product::orderBy('name')->get(['id', 'name', 'price_after', 'main_image_path']);
+        $tenant = app()->bound(Tenant::class) ? app(Tenant::class) : null;
+        $currencyService = app(CurrencyService::class);
 
         return Inertia::render('Merchant/Products/Create', [
-            'categories'    => $categories,
-            'duplicateFrom' => $duplicateFrom,
-            'allProducts'   => $allProducts,
+            'categories'     => $categories,
+            'duplicateFrom'  => $duplicateFrom,
+            'allProducts'    => $allProducts,
+            'currencyConfig' => [
+                'base_currency'      => $tenant?->base_currency ?? 'EGP',
+                'enabled_currencies' => $currencyService->getTenantEnabledCurrencies($tenant),
+                'exchange_rates'     => $currencyService->getExchangeRates($tenant),
+            ],
         ]);
     }
 
@@ -123,6 +132,9 @@ class ProductController extends Controller
         if ($request->filled('variants_stock')) {
             $data['variants_stock'] = is_string($request->variants_stock) ? json_decode($request->variants_stock, true) : $request->variants_stock;
         }
+
+        // حفظ الأسعار المخصصة بالعملات الأخرى
+        $data['currency_prices'] = $this->sanitizeCurrencyPrices($request->input('currency_prices'));
 
         if ($request->hasFile('main_image')) {
             $path = \App\Services\ImageCompressionService::compressAndStore($request->file('main_image'), 'products', 'public');
@@ -203,11 +215,18 @@ class ProductController extends Controller
         $allProducts = Product::where('id', '!=', $product->id)
             ->orderBy('name')
             ->get(['id', 'name', 'price_after', 'main_image_path']);
+        $tenant = app()->bound(Tenant::class) ? app(Tenant::class) : null;
+        $currencyService = app(CurrencyService::class);
 
         return Inertia::render('Merchant/Products/Edit', [
-            'product'     => $product,
-            'categories'  => $categories,
-            'allProducts' => $allProducts,
+            'product'        => $product,
+            'categories'     => $categories,
+            'allProducts'    => $allProducts,
+            'currencyConfig' => [
+                'base_currency'      => $tenant?->base_currency ?? 'EGP',
+                'enabled_currencies' => $currencyService->getTenantEnabledCurrencies($tenant),
+                'exchange_rates'     => $currencyService->getExchangeRates($tenant),
+            ],
         ]);
     }
 
@@ -275,6 +294,9 @@ class ProductController extends Controller
             $data['variants_stock'] = null;
         }
 
+        // تحديث الأسعار المخصصة بالعملات الأخرى
+        $data['currency_prices'] = $this->sanitizeCurrencyPrices($request->input('currency_prices'));
+
         if ($request->hasFile('main_image')) {
             if ($product->main_image_path && Storage::disk('public')->exists($product->main_image_path)) {
                 Storage::disk('public')->delete($product->main_image_path);
@@ -336,6 +358,25 @@ class ProductController extends Controller
 
         return redirect()->route('merchant.products.index')
             ->with('success', 'تم تحديث المنتج بنجاح ✓');
+    }
+
+    /**
+     * تنظيف الأسعار المخصصة بالعملات الأخرى (تُحفظ القيم الرقمية الموجبة فقط)
+     */
+    protected function sanitizeCurrencyPrices(mixed $input): ?array
+    {
+        if (!is_array($input)) {
+            return null;
+        }
+
+        $clean = [];
+        foreach (['SAR', 'USD', 'EGP'] as $code) {
+            if (isset($input[$code]) && $input[$code] !== '' && is_numeric($input[$code]) && (float) $input[$code] > 0) {
+                $clean[$code] = round((float) $input[$code], 2);
+            }
+        }
+
+        return empty($clean) ? null : $clean;
     }
 
     /**

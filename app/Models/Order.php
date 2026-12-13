@@ -33,6 +33,12 @@ class Order extends Model
         'items',
         'subtotal',
         'total',
+        'currency',
+        'exchange_rate',
+        'base_currency',
+        'base_total',
+        'vat_amount',
+        'vat_rate',
         'status',
         'is_unlocked',
         'unlocked_at',
@@ -51,10 +57,14 @@ class Order extends Model
         'items' => 'array',
         'payment_details' => 'array',
         'fee_amount' => 'float',
-        'shipping_cost' => 'integer',
+        'shipping_cost' => 'float',
         'discount' => 'float',
-        'subtotal' => 'integer',
-        'total' => 'integer',
+        'subtotal' => 'float',
+        'total' => 'float',
+        'exchange_rate' => 'float',
+        'base_total' => 'float',
+        'vat_amount' => 'float',
+        'vat_rate' => 'float',
         'is_unlocked' => 'boolean',
         'unlocked_at' => 'datetime',
         'is_printed' => 'boolean',
@@ -87,14 +97,23 @@ class Order extends Model
     {
         return [
             'items' => 'array',
-            'shipping_cost' => 'integer',
+            'payment_details' => 'array',
+            'fee_amount' => 'float',
+            'shipping_cost' => 'float',
             'discount' => 'float',
-            'subtotal' => 'integer',
-            'total' => 'integer',
+            'subtotal' => 'float',
+            'total' => 'float',
+            'exchange_rate' => 'float',
+            'base_total' => 'float',
+            'vat_amount' => 'float',
+            'vat_rate' => 'float',
             'is_unlocked' => 'boolean',
             'unlocked_at' => 'datetime',
             'is_printed' => 'boolean',
             'printed_at' => 'datetime',
+            'whatsapp_sent_at' => 'datetime',
+            'whatsapp_response_at' => 'datetime',
+            'whatsapp_charge_amount' => 'float',
             'whatsapp_replies' => 'array',
             'created_at' => 'datetime:Y-m-d H:i:s',
             'updated_at' => 'datetime:Y-m-d H:i:s',
@@ -149,12 +168,16 @@ class Order extends Model
                                 'unlocked_at' => now(),
                             ]);
                         } else {
-                            // Free Trial Plan & Commission Plan: Deduct 2 EGP per new order if wallet balance is available
-                            if (($tenant->wallet_balance ?? 0) >= 2) {
-                                $tenant->decrement('wallet_balance', 2);
+                            // Free Trial Plan & Commission Plan: Deduct order unlock fee per new order if wallet balance is available
+                            $unlockFee = ($tenant->wallet_currency === 'USD')
+                                ? (float) \App\Models\Setting::getGlobal('order_fee_usd', 0.05)
+                                : 2.0;
+
+                            if (($tenant->wallet_balance ?? 0) >= $unlockFee) {
+                                $tenant->decrement('wallet_balance', $unlockFee);
                                 \App\Models\WalletTransaction::create([
                                     'tenant_id'   => $tenant->id,
-                                    'amount'      => 2,
+                                    'amount'      => $unlockFee,
                                     'type'        => 'debit',
                                     'description' => 'رسوم فتح الطلب رقم (' . $order->reference_number . ')',
                                 ]);

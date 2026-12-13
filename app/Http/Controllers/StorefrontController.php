@@ -107,6 +107,15 @@ class StorefrontController extends Controller
             return $items->first()->items ?? [];
         })->toArray();
 
+        $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $activeCurrency = app()->bound('store.currency')
+            ? app('store.currency')
+            : $currencyService->normalizeCurrency(session('store_currency') ?? $tenant?->base_currency);
+        $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
+        $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
+        $exchangeRates = $currencyService->getExchangeRates($tenant);
+
         $settingsData = [
             'phone' => Setting::get('phone', '01146520922'),
             'whatsapp' => Setting::get('whatsapp', '201146520922'),
@@ -123,6 +132,15 @@ class StorefrontController extends Controller
             'homepage_best_offers_limit' => $bestOffersLimit,
             'homepage_latest_products_limit' => $latestProductsLimit,
             'menus' => $activeMenus,
+            'currency' => $activeCurrency,
+            'base_currency' => $baseCurrency,
+            'enabled_currencies' => $enabledCurrencies,
+            'exchange_rates' => $exchangeRates,
+            'currencies' => $currencyService->getSupportedCurrencies(),
+            'sar_symbol_svg' => $currencyService->getSarSymbolHtml('inline-block w-3.5 h-3.5 align-middle'),
+            'vat_enabled' => (bool) ($tenant?->vat_enabled ?? false),
+            'vat_rate' => (float) ($tenant?->vat_rate ?? 15.00),
+            'country_code' => $tenant?->country_code ?? 'EG',
         ];
 
         // Prepare head scripts to inject
@@ -722,8 +740,8 @@ s0.parentNode.insertBefore(s1,s0);
                     'offers' => [
                         '@type' => 'Offer',
                         'url' => $request->fullUrl(),
-                        'priceCurrency' => 'EGP',
-                        'price' => $price,
+                        'priceCurrency' => $activeCurrency,
+                        'price' => $product->getPriceInCurrency($activeCurrency, $tenant),
                         'availability' => $product->stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
                         'priceValidUntil' => '2027-12-31'
                     ]
@@ -1641,5 +1659,40 @@ HTML;
     public function cart(Request $request)
     {
         return $this->servePage($request, 'cart.html');
+    }
+
+    /**
+     * Switch active storefront currency and persist in Session + Cookie.
+     */
+    public function switchCurrency(Request $request, ?string $code = null)
+    {
+        $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
+
+        $requested = $currencyService->normalizeCurrency((string) ($code ?? $request->input('currency')), '');
+        if (!$requested || !in_array($requested, $enabledCurrencies, true)) {
+            $requested = $currencyService->normalizeCurrency($tenant?->base_currency);
+        }
+
+        if ($request->hasSession()) {
+            $request->session()->put(\App\Http\Middleware\DetectStoreCurrency::SESSION_KEY, $requested);
+        }
+        \Illuminate\Support\Facades\Cookie::queue(
+            \App\Http\Middleware\DetectStoreCurrency::COOKIE_NAME,
+            $requested,
+            60 * 24 * 30
+        );
+
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'currency' => $requested,
+                'base_currency' => $currencyService->normalizeCurrency($tenant?->base_currency),
+                'exchange_rates' => $currencyService->getExchangeRates($tenant),
+            ]);
+        }
+
+        return redirect()->back();
     }
 }

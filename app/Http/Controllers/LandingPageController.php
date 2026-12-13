@@ -15,8 +15,19 @@ class LandingPageController extends Controller
      */
     public function show(Request $request, $slug)
     {
-        $tenant = $request->attributes->get('tenant');
+        $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
         $tenantId = $tenant ? $tenant->id : (session()->get('tenant_id') ?? config('tenant.id'));
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
+        $activeCurrency = app()->bound('store.currency')
+            ? app('store.currency')
+            : $currencyService->normalizeCurrency(session('store_currency') ?? $baseCurrency);
+        $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
+        $exchangeRates = $currencyService->getExchangeRates($tenant);
+        $currenciesMeta = $currencyService->getSupportedCurrencies();
+        $vatEnabled = (bool) ($tenant?->vat_enabled ?? false);
+        $vatRate = $vatEnabled ? (float) ($tenant?->vat_rate ?? 15.00) : 0.0;
+        $countryCode = $tenant?->country_code ?? 'EG';
 
         $query = LandingPage::where('slug', $slug);
         if ($tenantId) {
@@ -76,12 +87,19 @@ class LandingPageController extends Controller
                         return $img->image_path ? (str_starts_with($img->image_path, 'http') ? $img->image_path : asset('storage/' . $img->image_path)) : null;
                     })->filter()->toArray();
 
+                    $productPrice = $product->getPriceInCurrency($activeCurrency, $tenant, 'price');
+                    $productOriginalPrice = $product->price_before
+                        ? $product->getPriceInCurrency($activeCurrency, $tenant, 'price_before')
+                        : $currencyService->roundAmount($productPrice * 1.5, $activeCurrency);
+
                     $section['product_data'] = [
                         'id' => $product->id,
                         'name' => $product->name,
                         'description' => $product->description,
-                        'price' => $product->price,
-                        'original_price' => $product->price_before ?? ($product->price * 1.5),
+                        'price' => $productPrice,
+                        'base_price' => $product->price,
+                        'original_price' => $productOriginalPrice,
+                        'currency_prices' => $product->currency_prices ?? [],
                         'image_url' => $product->image_url,
                         'images' => array_merge(array_filter([$product->image_url]), $secondaryImages),
                         'sizes' => $product->sizes ?? [],
@@ -97,7 +115,21 @@ class LandingPageController extends Controller
         $theme = $this->getThemeData($tenant);
         $governorates = \App\Models\ShippingGovernorate::where('tenant_id', $tenantId)->where('is_active', true)->get();
 
-        return view('shop.landing', compact('landingPage', 'sections', 'tenant', 'theme', 'governorates'));
+        return view('shop.landing', compact(
+            'landingPage',
+            'sections',
+            'tenant',
+            'theme',
+            'governorates',
+            'activeCurrency',
+            'baseCurrency',
+            'enabledCurrencies',
+            'exchangeRates',
+            'currenciesMeta',
+            'vatEnabled',
+            'vatRate',
+            'countryCode'
+        ));
     }
 
     /**
@@ -105,8 +137,19 @@ class LandingPageController extends Controller
      */
     public function convert(Request $request, $slug)
     {
-        $tenant = $request->attributes->get('tenant');
+        $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
         $tenantId = $tenant ? $tenant->id : (session()->get('tenant_id') ?? config('tenant.id'));
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
+        $activeCurrency = app()->bound('store.currency')
+            ? app('store.currency')
+            : $currencyService->normalizeCurrency(session('store_currency') ?? $baseCurrency);
+        $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
+        $exchangeRates = $currencyService->getExchangeRates($tenant);
+        $currenciesMeta = $currencyService->getSupportedCurrencies();
+        $vatEnabled = (bool) ($tenant?->vat_enabled ?? false);
+        $vatRate = $vatEnabled ? (float) ($tenant?->vat_rate ?? 15.00) : 0.0;
+        $countryCode = $tenant?->country_code ?? 'EG';
 
         $query = LandingPage::where('slug', $slug);
         if ($tenantId) {

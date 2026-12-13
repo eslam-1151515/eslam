@@ -20,6 +20,8 @@ class WalletController extends Controller
     public function index(): Response
     {
         $tenant = app(Tenant::class);
+        $walletCurrency = $tenant->wallet_currency ?? 'EGP';
+        $minDeposit = $walletCurrency === 'USD' ? 10 : 300;
 
         // Platform payment gateway numbers for charging wallet
         $paymentInfo = [
@@ -27,7 +29,7 @@ class WalletController extends Controller
             'instapay'      => Setting::getGlobal('instapay_number', Setting::get('instapay_number', Setting::get('instapay_address', ''))),
             'support_phone' => Setting::getGlobal('support_phone', Setting::get('support_phone', '')),
             'work_hours'    => 'من 10 صباحاً حتى 2 بعد منتصف الليل',
-            'min_deposit'   => 300,
+            'min_deposit'   => $minDeposit,
         ];
 
         // Deposit requests (SubscriptionReceipt where type = 'wallet')
@@ -74,6 +76,7 @@ class WalletController extends Controller
 
         return Inertia::render('Merchant/Wallet/Index', [
             'wallet_balance'        => (float) ($tenant->wallet_balance ?? 0),
+            'wallet_currency'       => $walletCurrency,
             'paymentInfo'           => $paymentInfo,
             'depositRequests'       => $depositRequests,
             'transactions'          => $transactions,
@@ -89,15 +92,20 @@ class WalletController extends Controller
      */
     public function deposit(Request $request): RedirectResponse
     {
+        $tenant = app(Tenant::class);
+        $walletCurrency = $tenant->wallet_currency ?? 'EGP';
+        $minDeposit = $walletCurrency === 'USD' ? 10 : 300;
+        $currLabel = $walletCurrency === 'USD' ? 'دولار ($)' : 'جنيه';
+
         $validated = $request->validate([
-            'amount'            => 'required|numeric|min:300',
+            'amount'            => "required|numeric|min:{$minDeposit}",
             'payment_method'    => 'required|string|in:vodafone_cash,instapay',
             'payment_reference' => 'required|string|max:100',
             'receipt'           => 'required|image|mimes:jpeg,png,jpg,webp|max:3072',
         ], [
             'amount.required'            => 'يرجى إدخال مبلغ الشحن.',
             'amount.numeric'             => 'المبلغ يجب أن يكون قيمة رقمية.',
-            'amount.min'                 => 'عفواً، الحد الأدنى لشحن المحفظة هو 300 جنيه.',
+            'amount.min'                 => "عفواً، الحد الأدنى لشحن المحفظة هو {$minDeposit} {$currLabel}.",
             'payment_method.required'    => 'يرجى اختيار طريقة التحويل.',
             'payment_method.in'          => 'طريقة التحويل المحددة غير صالحة.',
             'payment_reference.required' => 'يرجى إدخال الرقم المُنقَل منه.',
@@ -105,8 +113,6 @@ class WalletController extends Controller
             'receipt.image'              => 'الملف المرفوع يجب أن يكون صورة.',
             'receipt.max'                => 'حجم الصورة يجب ألا يتجاوز 3 ميجابايت.',
         ]);
-
-        $tenant = app(Tenant::class);
 
         // Upload receipt image
         if ($request->hasFile('receipt')) {
@@ -147,20 +153,23 @@ class WalletController extends Controller
             return redirect()->back()->with('error', 'عفواً، خدمة الدفع الإلكتروني اللحظي غير مفعلة حالياً. يرجى اختيار التحويل اليدوي (إنستاباي / فودافون كاش) ورفع إيصال التحويل ليتم مراجعته وتغذية محفظتك فوراً.');
         }
 
+        $tenant = app(Tenant::class);
+        $walletCurrency = $tenant->wallet_currency ?? 'EGP';
+        $minDeposit = $walletCurrency === 'USD' ? 10 : 300;
+        $currLabel = $walletCurrency === 'USD' ? 'دولار ($)' : 'جنيه';
+
         $validated = $request->validate([
-            'amount'       => 'required|numeric|min:300',
+            'amount'       => "required|numeric|min:{$minDeposit}",
             'method_type'  => 'required|string|in:card,wallet',
             'wallet_phone' => 'nullable|required_if:method_type,wallet|string|regex:/^01[0125][0-9]{8}$/',
         ], [
             'amount.required'            => 'يرجى إدخال مبلغ الشحن.',
             'amount.numeric'             => 'المبلغ يجب أن يكون قيمة رقمية.',
-            'amount.min'                 => 'عفواً، الحد الأدنى لشحن المحفظة هو 300 جنيه.',
+            'amount.min'                 => "عفواً، الحد الأدنى لشحن المحفظة هو {$minDeposit} {$currLabel}.",
             'method_type.required'       => 'يرجى اختيار وسيلة الدفع (فيزا أو محفظة).',
             'wallet_phone.required_if'   => 'يرجى كتابة رقم المحفظة الإلكترونية لإتمام الدفع.',
             'wallet_phone.regex'         => 'يرجى إدخال رقم هاتف محفظة مصري صحيح مكون من 11 رقماً (مثال: 01012345678).',
         ]);
-
-        $tenant = app(Tenant::class);
 
         // Create pending subscription receipt record
         $receipt = SubscriptionReceipt::create([
@@ -178,7 +187,8 @@ class WalletController extends Controller
             $receipt,
             $tenant,
             $validated['method_type'],
-            $validated['wallet_phone'] ?? null
+            $validated['wallet_phone'] ?? null,
+            $walletCurrency
         );
 
         if (!$result['success']) {
@@ -209,15 +219,18 @@ class WalletController extends Controller
             return redirect()->back()->with('error', 'عفواً، خدمة الدفع الإلكتروني عبر كاشير غير مفعلة حالياً. يرجى مراجعة إدارة المنصة.');
         }
 
+        $tenant = app(Tenant::class);
+        $walletCurrency = $tenant->wallet_currency ?? 'EGP';
+        $minDeposit = $walletCurrency === 'USD' ? 10 : 300;
+        $currLabel = $walletCurrency === 'USD' ? 'دولار ($)' : 'جنيه';
+
         $validated = $request->validate([
-            'amount' => 'required|numeric|min:300',
+            'amount' => "required|numeric|min:{$minDeposit}",
         ], [
             'amount.required' => 'يرجى إدخال مبلغ الشحن.',
             'amount.numeric'  => 'المبلغ يجب أن يكون قيمة رقمية.',
-            'amount.min'      => 'عفواً، الحد الأدنى لشحن المحفظة هو 300 جنيه.',
+            'amount.min'      => "عفواً، الحد الأدنى لشحن المحفظة هو {$minDeposit} {$currLabel}.",
         ]);
-
-        $tenant = app(Tenant::class);
 
         // Create pending subscription receipt record
         $receipt = SubscriptionReceipt::create([
@@ -231,7 +244,7 @@ class WalletController extends Controller
             'status'            => 'pending',
         ]);
 
-        $result = $kashierService->initiateDeposit($receipt, $tenant);
+        $result = $kashierService->initiateDeposit($receipt, $tenant, null, $walletCurrency);
 
         if (!$result['success']) {
             $receipt->update([

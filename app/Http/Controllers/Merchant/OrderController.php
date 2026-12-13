@@ -200,9 +200,12 @@ class OrderController extends Controller
 
         // بوابات الشحن المفعلة
         $providerNames = [
-            'jnt' => 'J&T Express',
-            'bosta' => 'بوسطة (Bosta)',
-            'aramex' => 'أرامكس (Aramex)',
+            'jnt'        => 'J&T Express',
+            'bosta'      => 'بوسطة (Bosta)',
+            'aramex'     => 'أرامكس (Aramex)',
+            'smsa'       => 'سمسا (SMSA)',
+            'redbox'     => 'رد بوكس (RedBox)',
+            'aramex_ksa' => 'أرامكس السعودية (Aramex KSA)',
         ];
         $activeShippingGateways = \App\Models\ShippingGateway::where('is_active', true)
             ->get(['id', 'provider'])
@@ -239,6 +242,9 @@ class OrderController extends Controller
             'productsList'           => $productsList,
             'shippingGateways'       => $activeShippingGateways,
             'wallet_balance'         => (float) ($tenant->wallet_balance ?? 0),
+            'walletCurrency'         => $tenant->wallet_currency ?? 'EGP',
+            'baseCurrency'           => $tenant->base_currency ?? 'EGP',
+            'vatEnabled'             => (bool) ($tenant->vat_enabled ?? false),
             'isSubscriptionExpired'  => $isSubscriptionExpired,
             'filters'                => $filters,
         ]);
@@ -417,6 +423,12 @@ class OrderController extends Controller
                 'total'            => $order->total,
                 'subtotal'         => $order->subtotal,
                 'shipping_cost'    => $order->shipping_cost,
+                'currency'         => $order->currency ?? ($tenant->base_currency ?? 'EGP'),
+                'exchange_rate'    => (float) ($order->exchange_rate ?? 1),
+                'base_currency'    => $order->base_currency ?? ($tenant->base_currency ?? 'EGP'),
+                'base_total'       => $order->base_total !== null ? (float) $order->base_total : (float) $order->total,
+                'vat_amount'       => (float) ($order->vat_amount ?? 0),
+                'vat_rate'         => (float) ($order->vat_rate ?? 0),
                 'status'           => $order->status,
                 'is_unlocked'      => (bool) $order->is_unlocked,
                 'duplicate_count'  => $duplicateOrders->count() + 1,
@@ -761,12 +773,16 @@ class OrderController extends Controller
         }
 
         $order->items = is_string($order->items) ? json_decode($order->items, true) : $order->items;
-        $storeName = \App\Models\Setting::where('key', 'store_name')->value('value') ?: 'Store';
+        $tenant = app(\App\Models\Tenant::class);
+        $storeName = \App\Models\Setting::where('key', 'store_name')->value('value') ?: ($tenant?->name ?? 'Store');
         $storePhone = \App\Models\Setting::where('key', 'phone')->value('value')
             ?: (\App\Models\Setting::where('key', 'whatsapp')->value('value')
-            ?: (auth()->user()?->phone ?: ''));
+            ?: ($tenant?->phone ?? auth()->user()?->phone ?? ''));
 
-        return view('orders.invoice', compact('order', 'storeName', 'storePhone'));
+        $zatcaQrPayload = app(\App\Services\ZatcaQrService::class)->generateForOrder($order, $tenant);
+        $currencyService = app(\App\Services\CurrencyService::class);
+
+        return view('orders.invoice', compact('order', 'storeName', 'storePhone', 'tenant', 'zatcaQrPayload', 'currencyService'));
     }
 
     /**

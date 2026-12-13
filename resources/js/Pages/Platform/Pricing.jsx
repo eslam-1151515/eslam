@@ -1,9 +1,20 @@
 import React, { useState } from 'react';
 import { Head, Link } from '@inertiajs/react';
 
-export default function Pricing({ plans = [], faqs = [], comparisonCategories = [] }) {
+export default function Pricing({ plans = [], faqs = [], comparisonCategories = [], initialCurrency = 'EGP', exchangeRates = { USD: 1, EGP: 50, SAR: 3.75 } }) {
     const [billing, setBilling] = useState('yearly');
+    const [currency, setCurrency] = useState(initialCurrency === 'USD' ? 'USD' : 'EGP');
     const [activeFaq, setActiveFaq] = useState(null);
+
+    const egpRate = Number(exchangeRates?.EGP || 50);
+    const formatPlanPrice = (egpVal, usdVal) => {
+        if (currency === 'USD') {
+            const val = (usdVal !== undefined && usdVal !== null) ? Number(usdVal) : (Number(egpVal || 0) / egpRate);
+            const rounded = Math.round(val * 100) / 100;
+            return '$' + rounded.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(rounded) ? 0 : 2, maximumFractionDigits: 2 });
+        }
+        return Math.round(Number(egpVal || 0)).toLocaleString('en-US');
+    };
 
     const toggleFaq = (index) => {
         setActiveFaq(activeFaq === index ? null : index);
@@ -54,7 +65,7 @@ export default function Pricing({ plans = [], faqs = [], comparisonCategories = 
             <section className="relative pt-16 pb-12 text-center px-4 sm:px-6 lg:px-8 z-10">
                 <div className="max-w-3xl mx-auto">
                     <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-sm font-bold mb-6 animate-bounce">
-                        <span>✨</span> 0% عمولة على مبيعاتك + تجربة مجانية 14 يوماً
+                        <span>✨</span> 0% عمولة على مبيعاتك • جاهز للسوق السعودي (مدى، أبل باي، سمسا، أرامكس)
                     </div>
                     <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black text-white leading-tight mb-6">
                         باقات وأسعار مصممة <br className="hidden sm:block" />
@@ -64,29 +75,53 @@ export default function Pricing({ plans = [], faqs = [], comparisonCategories = 
                         اختر الباقة المناسبة لحجم تجارتك وابدأ البيع خلال دقائق. جميع الباقات تشمل تجربة مجانية بدون بطاقة ائتمانية وبدون أي رسوم أو عمولات خفية.
                     </p>
 
-                    {/* Monthly / Annual Toggle Button */}
-                    <div className="inline-flex items-center justify-center p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl max-w-md mx-auto">
-                        <button
-                            onClick={() => setBilling('monthly')}
-                            className={`px-6 py-3 rounded-xl text-sm md:text-base transition-all duration-300 ${
-                                billing === 'monthly'
-                                    ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30 font-bold'
-                                    : 'text-slate-400 hover:text-white font-medium'
-                            }`}>
-                            دفع شهري
-                        </button>
-                        <button
-                            onClick={() => setBilling('yearly')}
-                            className={`px-6 py-3 rounded-xl text-sm md:text-base transition-all duration-300 flex items-center gap-2 ${
-                                billing === 'yearly'
-                                    ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white shadow-lg shadow-pink-500/30 font-bold'
-                                    : 'text-slate-400 hover:text-white font-medium'
-                            }`}>
-                            <span>دفع سنوي</span>
-                            <span className="px-2.5 py-0.5 text-xs font-black bg-emerald-500 text-slate-950 rounded-full animate-bounce">
-                                وفر 17% 🎁
-                            </span>
-                        </button>
+                    <div className="flex flex-wrap items-center justify-center gap-4">
+                        {/* Monthly / Annual Toggle Button */}
+                        <div className="inline-flex items-center justify-center p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl">
+                            <button
+                                onClick={() => setBilling('monthly')}
+                                className={`px-6 py-3 rounded-xl text-sm md:text-base transition-all duration-300 ${
+                                    billing === 'monthly'
+                                        ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30 font-bold'
+                                        : 'text-slate-400 hover:text-white font-medium'
+                                }`}>
+                                دفع شهري
+                            </button>
+                            <button
+                                onClick={() => setBilling('yearly')}
+                                className={`px-6 py-3 rounded-xl text-sm md:text-base transition-all duration-300 flex items-center gap-2 ${
+                                    billing === 'yearly'
+                                        ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white shadow-lg shadow-pink-500/30 font-bold'
+                                        : 'text-slate-400 hover:text-white font-medium'
+                                }`}>
+                                <span>دفع سنوي</span>
+                                <span className="px-2.5 py-0.5 text-xs font-black bg-emerald-500 text-slate-950 rounded-full animate-bounce">
+                                    وفر 17% 🎁
+                                </span>
+                            </button>
+                        </div>
+
+                        {/* Currency Toggle (USD / EGP) */}
+                        <div className="inline-flex items-center justify-center p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl">
+                            <button
+                                onClick={() => setCurrency('USD')}
+                                className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 ${
+                                    currency === 'USD'
+                                        ? 'bg-emerald-600 text-white shadow-lg font-bold'
+                                        : 'text-slate-400 hover:text-white font-medium'
+                                }`}>
+                                🇺🇸 بالدولار ($)
+                            </button>
+                            <button
+                                onClick={() => setCurrency('EGP')}
+                                className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 ${
+                                    currency === 'EGP'
+                                        ? 'bg-emerald-600 text-white shadow-lg font-bold'
+                                        : 'text-slate-400 hover:text-white font-medium'
+                                }`}>
+                                🇪🇬 بالجنيه (ج.م)
+                            </button>
+                        </div>
                     </div>
                     <p className="text-xs text-slate-500 mt-3 font-medium">
                         * عند اختيار الدفع السنوي تحصل على شهرين مجاناً في جميع الباقات
@@ -135,17 +170,17 @@ export default function Pricing({ plans = [], faqs = [], comparisonCategories = 
                                     <div className="flex items-baseline justify-center gap-1.5">
                                         <span className="text-4xl sm:text-5xl font-black text-white tracking-tight">
                                             {billing === 'monthly'
-                                                ? Math.round(priceMonthly).toLocaleString()
-                                                : Math.round(priceYearly / 12).toLocaleString()}
+                                                ? formatPlanPrice(priceMonthly, plan.price_monthly_usd)
+                                                : formatPlanPrice(priceYearly / 12, (plan.price_yearly_usd !== undefined && plan.price_yearly_usd !== null) ? (plan.price_yearly_usd / 12) : null)}
                                         </span>
-                                        <span className="text-slate-400 font-bold text-lg">ر.س / شهرياً</span>
+                                        <span className="text-slate-400 font-bold text-lg">{currency === 'USD' ? '/ شهرياً' : 'ج.م / شهرياً'}</span>
                                     </div>
                                     <div className="text-xs text-indigo-400 mt-2 font-bold flex items-center justify-center gap-1">
                                         <span>🎁</span>
                                         {billing === 'monthly' ? (
                                             <span>تدفع شهرياً (بدون التزام سنوي)</span>
                                         ) : (
-                                            <span>توفير سنوي: تدفع {Math.round(priceYearly).toLocaleString()} ر.س مرة واحدة سنوياً</span>
+                                            <span>توفير سنوي: تدفع {formatPlanPrice(priceYearly, plan.price_yearly_usd)} {currency === 'USD' ? '' : 'ج.م '}مرة واحدة سنوياً</span>
                                         )}
                                     </div>
                                 </div>

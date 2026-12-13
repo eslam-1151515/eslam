@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Log;
 
 class KashierService
 {
+    public const SUPPORTED_CURRENCIES = ['EGP', 'USD', 'SAR'];
+
     protected string $merchantId;
     protected string $paymentApiKey;
     protected string $secretKey;
@@ -59,14 +61,24 @@ class KashierService
     }
 
     /**
+     * Resolve and validate currency code against supported Kashier currencies.
+     */
+    protected function resolveCurrency(?string $currency, string $fallback = 'EGP'): string
+    {
+        $code = strtoupper(trim((string) ($currency ?: $fallback)));
+        return in_array($code, self::SUPPORTED_CURRENCIES, true) ? $code : $fallback;
+    }
+
+    /**
      * Initiate instant wallet deposit checkout via Kashier API v3.
      *
      * @param SubscriptionReceipt $receipt
      * @param Tenant $tenant
-     * @param string $returnUrl Optional custom redirect URL
+     * @param string|null $returnUrl Optional custom redirect URL
+     * @param string|null $currency Optional currency code (EGP, USD, SAR)
      * @return array ['success' => bool, 'redirect_url' => string, 'session_id' => string, 'message' => string]
      */
-    public function initiateDeposit(SubscriptionReceipt $receipt, Tenant $tenant, ?string $returnUrl = null): array
+    public function initiateDeposit(SubscriptionReceipt $receipt, Tenant $tenant, ?string $returnUrl = null, ?string $currency = null): array
     {
         if (!$this->isConfigured()) {
             Log::warning("Kashier credentials not configured or gateway inactive. Instant deposit rejected for Receipt #{$receipt->reference_code}");
@@ -87,9 +99,11 @@ class KashierService
 
         $endpoint = $this->getBaseUrl() . '/v3/payment/sessions';
 
+        $resolvedCurrency = $this->resolveCurrency($currency ?? ($receipt->currency ?? null));
+
         $payload = [
             'amount'           => number_format((float) $receipt->amount, 2, '.', ''),
-            'currency'         => 'EGP',
+            'currency'         => $resolvedCurrency,
             'order'            => $orderId,
             'merchantId'       => $this->merchantId,
             'merchantRedirect' => $redirectUrl,
@@ -162,9 +176,10 @@ class KashierService
      * Initiate checkout session for a customer order in a merchant's store.
      *
      * @param \App\Models\Order $order
+     * @param string|null $currency Optional currency code (EGP, USD, SAR)
      * @return array ['success' => bool, 'redirect_url' => string, 'session_id' => string, 'message' => string]
      */
-    public function createStoreOrderCheckout(\App\Models\Order $order): array
+    public function createStoreOrderCheckout(\App\Models\Order $order, ?string $currency = null): array
     {
         if (!$this->isConfigured()) {
             return [
@@ -180,9 +195,12 @@ class KashierService
 
         $endpoint = $this->getBaseUrl() . '/v3/payment/sessions';
 
+        $resolvedCurrency = $this->resolveCurrency($currency ?? ($order->currency ?? null));
+        $amount = (float) ($order->customer_total ?? $order->total ?? 0);
+
         $payload = [
-            'amount'           => number_format((float) $order->total, 2, '.', ''),
-            'currency'         => 'EGP',
+            'amount'           => number_format($amount, 2, '.', ''),
+            'currency'         => $resolvedCurrency,
             'order'            => $orderId,
             'merchantId'       => $this->merchantId,
             'merchantRedirect' => $redirectUrl,

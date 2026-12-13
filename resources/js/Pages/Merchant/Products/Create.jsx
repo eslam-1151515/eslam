@@ -27,7 +27,19 @@ const InputField = ({ label, name, data, setData, errors, type = 'text', require
     </div>
 );
 
-export default function ProductCreate({ categories, duplicateFrom, allProducts = [] }) {
+export default function ProductCreate({ categories, duplicateFrom, allProducts = [], currencyConfig = {} }) {
+    const baseCurrency = currencyConfig.base_currency || 'EGP';
+    const exchangeRates = currencyConfig.exchange_rates || { USD: 1, SAR: 3.75, EGP: 50 };
+    const otherCurrencies = ['SAR', 'USD', 'EGP'].filter(c => c !== baseCurrency);
+
+    const calcAutoPrice = (targetCode) => {
+        const baseVal = Number(data?.price_after || 0);
+        if (!baseVal) return '';
+        const fromRate = Number(exchangeRates[baseCurrency] || 1);
+        const toRate = Number(exchangeRates[targetCode] || 1);
+        const converted = (baseVal / fromRate) * toRate;
+        return targetCode === 'USD' ? Number(converted.toFixed(2)) : Math.round(converted);
+    };
     const getProductImage = (p) => {
         if (!p) return null;
         if (p.image_display_url) return p.image_display_url;
@@ -93,6 +105,7 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
         variants_stock: duplicateFrom?.variants_stock ? (typeof duplicateFrom.variants_stock === 'string' ? duplicateFrom.variants_stock : JSON.stringify(duplicateFrom.variants_stock)) : '',
         upsell_ids: (duplicateFrom?.upsells || []).map(p => p.id),
         cross_sell_ids: (duplicateFrom?.cross_sells || duplicateFrom?.crossSells || []).map(p => p.id),
+        currency_prices: duplicateFrom?.currency_prices || { SAR: '', USD: '', EGP: '' },
     });
 
     const addCustomVariant = () => {
@@ -427,16 +440,44 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
                                 errors={errors}
                             />
                             <InputField
-                                label="السعر بعد الخصم"
+                                label={`السعر بعد الخصم (${baseCurrency})`}
                                 name="price_after"
                                 type="number"
                                 required
                                 placeholder="0"
-                                hint="السعر الفعلي للمنتج"
+                                hint="السعر الفعلي للمنتج بالعملة الأساسية"
                                 data={data}
                                 setData={setData}
                                 errors={errors}
                             />
+                        </div>
+
+                        {/* Optional multi-currency custom prices */}
+                        <div className="pt-3 border-t border-gray-100">
+                            <div className="flex items-center justify-between mb-2">
+                                <span className="text-xs font-bold text-gray-700">أسعار مخصصة بالعملات الأخرى (اختياري)</span>
+                                <span className="text-[11px] text-gray-400">إذا تُركت فارغة تُحسب تلقائياً حسب سعر الصرف</span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {otherCurrencies.map((code) => {
+                                    const autoPreview = calcAutoPrice(code);
+                                    const labels = { SAR: '🇸🇦 السعر بالريال (SAR)', USD: '🇺🇸 السعر بالدولار (USD)', EGP: '🇪🇬 السعر بالجنيه (EGP)' };
+                                    return (
+                                        <div key={code}>
+                                            <label className="block text-xs font-semibold text-gray-600 mb-1">{labels[code]}</label>
+                                            <input
+                                                type="number"
+                                                step={code === 'USD' ? '0.01' : '1'}
+                                                min="0"
+                                                value={data.currency_prices?.[code] ?? ''}
+                                                onChange={(e) => setData('currency_prices', { ...(data.currency_prices || {}), [code]: e.target.value })}
+                                                placeholder={autoPreview ? `تلقائي: ${autoPreview}` : 'تلقائي'}
+                                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50/50"
+                                            />
+                                        </div>
+                                    );
+                                })}
+                            </div>
                         </div>
 
                         {/* Volume Tier Pricing (أسعار الكميات) */}

@@ -13,6 +13,14 @@ class PlatformPricingController extends Controller
      */
     public function index(Request $request)
     {
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $exchangeRates = $currencyService->getExchangeRates(null);
+        $visitorCountry = strtoupper(trim((string) ($request->header('CF-IPCountry') ?: $request->header('X-Country') ?: 'EG')));
+        $requestedCurr = strtoupper(trim((string) $request->query('currency', '')));
+        $initialCurrency = in_array($requestedCurr, ['USD', 'EGP'], true)
+            ? $requestedCurr
+            : (($visitorCountry !== '' && $visitorCountry !== 'EG' && $visitorCountry !== 'XX') ? 'USD' : 'EGP');
+
         // جلب الباقات النشطة مرتبة حسب السعر الشهري
         $plans = SubscriptionPlan::where('is_active', true)
             ->orderBy('price_monthly', 'asc')
@@ -92,9 +100,12 @@ class PlatformPricingController extends Controller
             ]);
         } else {
             // تمييز الباقة الاحترافية أو الوسطى كباقة مقترحة
-            $plans = $plans->map(function ($plan, $index) use ($plans) {
+            $plans = $plans->map(function ($plan, $index) use ($plans, $currencyService) {
                 $isPopular = ($plan->slug === 'pro' || $plan->slug === 'professional' || ($plans->count() === 3 && $index === 1));
                 $plan->is_popular = $isPopular;
+                $limits = is_array($plan->limits) ? $plan->limits : [];
+                $plan->price_monthly_usd = $plan->price_monthly_usd ?? ($limits['price_monthly_usd'] ?? $currencyService->convert((float) ($plan->price_monthly ?? 0), 'EGP', 'USD'));
+                $plan->price_yearly_usd = $plan->price_yearly_usd ?? ($limits['price_yearly_usd'] ?? $currencyService->convert((float) ($plan->price_yearly ?? 0), 'EGP', 'USD'));
                 return $plan;
             });
         }
@@ -174,12 +185,14 @@ class PlatformPricingController extends Controller
                     'plans' => $plans,
                     'faqs' => $faqs,
                     'comparisonCategories' => $comparisonCategories,
+                    'initialCurrency' => $initialCurrency,
+                    'exchangeRates' => $exchangeRates,
                 ]);
             }
         }
 
         return response()
-            ->view('platform.pricing', compact('plans', 'faqs', 'comparisonCategories'))
+            ->view('platform.pricing', compact('plans', 'faqs', 'comparisonCategories', 'initialCurrency', 'exchangeRates'))
             ->header('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0')
             ->header('Pragma', 'no-cache')
             ->header('Expires', 'Sat, 01 Jan 2000 00:00:00 GMT');

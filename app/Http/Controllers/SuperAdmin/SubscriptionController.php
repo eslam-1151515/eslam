@@ -23,9 +23,83 @@ class SubscriptionController extends Controller
     {
         $plans = SubscriptionPlan::orderBy('price_monthly', 'asc')->get();
 
+        $rawUsdPrices = \App\Models\Setting::getGlobal('plan_usd_prices', []);
+        if (is_string($rawUsdPrices)) {
+            $rawUsdPrices = json_decode($rawUsdPrices, true) ?: [];
+        }
+
+        $platformPricing = [
+            'order_fee_usd'           => (float) \App\Models\Setting::getGlobal('order_fee_usd', 0.05),
+            'meta_cost_per_order_usd' => (float) \App\Models\Setting::getGlobal('meta_cost_per_order_usd', 0.03),
+            'opening_gift_usd'        => (float) \App\Models\Setting::getGlobal('opening_gift_usd', 2.00),
+            'opening_gift_egp'        => (float) \App\Models\Setting::getGlobal('opening_gift_egp', 100),
+            'exchange_rate_usd_sar'   => (float) \App\Models\Setting::getGlobal('exchange_rate_usd_sar', 3.75),
+            'exchange_rate_usd_egp'   => (float) \App\Models\Setting::getGlobal('exchange_rate_usd_egp', 50.0),
+            'plan_usd_prices'         => is_array($rawUsdPrices) ? $rawUsdPrices : [],
+        ];
+
         return Inertia::render('SuperAdmin/Subscriptions/Plans', [
-            'plans' => $plans
+            'plans'           => $plans,
+            'platformPricing' => $platformPricing,
         ]);
+    }
+
+    /**
+     * Update USD pricing for plans, order/whatsapp fees, opening gifts, and default exchange rates.
+     */
+    public function updateCurrencyPricing(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'order_fee_usd'           => ['required', 'numeric', 'min:0'],
+            'meta_cost_per_order_usd' => ['required', 'numeric', 'min:0'],
+            'opening_gift_usd'        => ['required', 'numeric', 'min:0'],
+            'opening_gift_egp'        => ['required', 'numeric', 'min:0'],
+            'exchange_rate_usd_sar'   => ['required', 'numeric', 'min:0.01'],
+            'exchange_rate_usd_egp'   => ['required', 'numeric', 'min:0.01'],
+            'plans'                   => ['nullable', 'array'],
+            'plans.*.id'              => ['required', 'integer', 'exists:subscription_plans,id'],
+            'plans.*.price_monthly'     => ['required', 'numeric', 'min:0'],
+            'plans.*.price_yearly'      => ['required', 'numeric', 'min:0'],
+            'plans.*.price_monthly_usd' => ['required', 'numeric', 'min:0'],
+            'plans.*.price_yearly_usd'  => ['required', 'numeric', 'min:0'],
+        ]);
+
+        \App\Models\Setting::setGlobal('order_fee_usd', (string) $validated['order_fee_usd'], 'pricing');
+        \App\Models\Setting::setGlobal('meta_cost_per_order_usd', (string) $validated['meta_cost_per_order_usd'], 'pricing');
+        \App\Models\Setting::setGlobal('opening_gift_usd', (string) $validated['opening_gift_usd'], 'pricing');
+        \App\Models\Setting::setGlobal('opening_gift_egp', (string) $validated['opening_gift_egp'], 'pricing');
+        \App\Models\Setting::setGlobal('exchange_rate_usd_sar', (string) $validated['exchange_rate_usd_sar'], 'pricing');
+        \App\Models\Setting::setGlobal('exchange_rate_usd_egp', (string) $validated['exchange_rate_usd_egp'], 'pricing');
+        \App\Models\Setting::setGlobal('default_exchange_rates', json_encode([
+            'USD' => 1.0,
+            'SAR' => (float) $validated['exchange_rate_usd_sar'],
+            'EGP' => (float) $validated['exchange_rate_usd_egp'],
+        ]), 'pricing');
+
+        $planUsdMap = [];
+        foreach ($validated['plans'] ?? [] as $pData) {
+            $plan = SubscriptionPlan::find($pData['id']);
+            if ($plan) {
+                $limits = is_array($plan->limits) ? $plan->limits : [];
+                $limits['price_monthly_usd'] = round((float) $pData['price_monthly_usd'], 2);
+                $limits['price_yearly_usd'] = round((float) $pData['price_yearly_usd'], 2);
+
+                $plan->update([
+                    'price_monthly' => (int) round((float) $pData['price_monthly']),
+                    'price_yearly'  => (int) round((float) $pData['price_yearly']),
+                    'limits'        => $limits,
+                ]);
+
+                $planUsdMap[$plan->id] = [
+                    'price_monthly_usd' => $limits['price_monthly_usd'],
+                    'price_yearly_usd'  => $limits['price_yearly_usd'],
+                ];
+            }
+        }
+
+        \App\Models\Setting::setGlobal('plan_usd_prices', json_encode($planUsdMap), 'pricing');
+
+        return redirect()->back()->with('success', 'تم حفظ أسعار الباقات والرسوم بالدولار وأسعار الصرف الافتراضية بنجاح ✓');
     }
 
     /**

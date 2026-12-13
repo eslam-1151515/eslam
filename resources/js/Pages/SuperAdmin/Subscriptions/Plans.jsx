@@ -1,9 +1,42 @@
 import React, { useState } from 'react';
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout';
-import { Head } from '@inertiajs/react';
+import { Head, useForm, usePage } from '@inertiajs/react';
 
-export default function Plans({ plans }) {
+export default function Plans({ plans, platformPricing = {} }) {
+    const { flash } = usePage().props;
     const [viewMode, setViewMode] = useState('grid'); // grid or table
+    const [showPricingEditor, setShowPricingEditor] = useState(true);
+
+    const planUsdMap = platformPricing?.plan_usd_prices || {};
+    const { data, setData, post, processing, errors } = useForm({
+        order_fee_usd: platformPricing?.order_fee_usd ?? 0.05,
+        meta_cost_per_order_usd: platformPricing?.meta_cost_per_order_usd ?? 0.03,
+        opening_gift_usd: platformPricing?.opening_gift_usd ?? 2.0,
+        opening_gift_egp: platformPricing?.opening_gift_egp ?? 100,
+        exchange_rate_usd_sar: platformPricing?.exchange_rate_usd_sar ?? 3.75,
+        exchange_rate_usd_egp: platformPricing?.exchange_rate_usd_egp ?? 50.0,
+        plans: (plans || []).map((p) => ({
+            id: p.id,
+            name: p.name,
+            price_monthly: p.price_monthly ?? 0,
+            price_yearly: p.price_yearly ?? 0,
+            price_monthly_usd: p.limits?.price_monthly_usd ?? planUsdMap?.[p.id]?.price_monthly_usd ?? Number(((p.price_monthly ?? 0) / (platformPricing?.exchange_rate_usd_egp || 50)).toFixed(2)),
+            price_yearly_usd: p.limits?.price_yearly_usd ?? planUsdMap?.[p.id]?.price_yearly_usd ?? Number(((p.price_yearly ?? 0) / (platformPricing?.exchange_rate_usd_egp || 50)).toFixed(2)),
+        })),
+    });
+
+    const handlePlanPriceChange = (idx, field, val) => {
+        const next = [...data.plans];
+        next[idx] = { ...next[idx], [field]: val };
+        setData('plans', next);
+    };
+
+    const handleSavePricing = (e) => {
+        e.preventDefault();
+        post(route('superadmin.subscriptions.update-currency-pricing'), {
+            preserveScroll: true,
+        });
+    };
 
     const formatLimit = (value) => {
         if (value === null || value === undefined || value === -1 || value === 'unlimited') {
@@ -18,34 +51,205 @@ export default function Plans({ plans }) {
 
             <div className="mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
-                    <h2 className="text-xl font-bold text-gray-800">خطط الاشتراك المتاحة</h2>
-                    <p className="text-sm text-gray-500 mt-1">عرض وتفاصيل خطط أسعار الاشتراكات وحدود كل باقة للمشتركين.</p>
+                    <h2 className="text-xl font-bold text-gray-800">خطط الاشتراك والتسعير الدولي (EGP / USD)</h2>
+                    <p className="text-sm text-gray-500 mt-1">إدارة أسعار الباقات، رسوم الطلبات والواتساب بالدولار، وأسعار الصرف الافتراضية للمنصة.</p>
                 </div>
                 
                 {/* View Switcher */}
-                <div className="bg-white p-1 rounded-lg border border-gray-200 inline-flex self-start md:self-auto shadow-sm">
+                <div className="flex items-center gap-2">
                     <button
-                        onClick={() => setViewMode('grid')}
-                        className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
-                            viewMode === 'grid'
-                                ? 'bg-indigo-600 text-white'
-                                : 'text-gray-600 hover:text-gray-800'
-                        }`}
+                        type="button"
+                        onClick={() => setShowPricingEditor(!showPricingEditor)}
+                        className="px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-all shadow-sm cursor-pointer"
                     >
-                        عرض شبكي (بطاقات)
+                        {showPricingEditor ? 'إخفاء محرر الأسعار والصرف' : 'تعديل أسعار الدولار والصرف ⚙️'}
                     </button>
-                    <button
-                        onClick={() => setViewMode('table')}
-                        className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
-                            viewMode === 'table'
-                                ? 'bg-indigo-600 text-white'
-                                : 'text-gray-600 hover:text-gray-800'
-                        }`}
-                    >
-                        عرض جدول
-                    </button>
+                    <div className="bg-white p-1 rounded-lg border border-gray-200 inline-flex self-start md:self-auto shadow-sm">
+                        <button
+                            onClick={() => setViewMode('grid')}
+                            className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
+                                viewMode === 'grid'
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'text-gray-600 hover:text-gray-800'
+                            }`}
+                        >
+                            عرض شبكي (بطاقات)
+                        </button>
+                        <button
+                            onClick={() => setViewMode('table')}
+                            className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
+                                viewMode === 'table'
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'text-gray-600 hover:text-gray-800'
+                            }`}
+                        >
+                            عرض جدول
+                        </button>
+                    </div>
                 </div>
             </div>
+
+            {flash?.success && (
+                <div className="mb-6 p-4 bg-emerald-50 border-r-4 border-emerald-500 rounded-xl text-emerald-800 text-sm font-bold shadow-sm">
+                    ✓ {flash.success}
+                </div>
+            )}
+
+            {showPricingEditor && (
+                <form onSubmit={handleSavePricing} className="mb-8 bg-white rounded-2xl border border-gray-200 shadow-sm p-6 space-y-6" dir="rtl">
+                    <div className="border-b border-gray-100 pb-3 flex items-center justify-between">
+                        <div>
+                            <h3 className="text-base font-extrabold text-gray-900">💵 إعدادات التسعير بالدولار (USD) وأسعار الصرف الافتراضية</h3>
+                            <p className="text-xs text-gray-500 mt-0.5">تُطبق هذه القيم على التجار السعوديين والدوليين بشكل مستقل عن تسعير الجنيه المصري.</p>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                        <div>
+                            <label className="block text-xs font-bold text-gray-700 mb-1">سعر فتح الأوردر بالدولار (USD)</label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={data.order_fee_usd}
+                                onChange={(e) => setData('order_fee_usd', e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-mono dir-ltr text-left"
+                            />
+                            {errors.order_fee_usd && <p className="text-xs text-red-600 mt-1">{errors.order_fee_usd}</p>}
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-gray-700 mb-1">سعر رسالة الواتساب بالدولار (USD)</label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={data.meta_cost_per_order_usd}
+                                onChange={(e) => setData('meta_cost_per_order_usd', e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-mono dir-ltr text-left"
+                            />
+                            {errors.meta_cost_per_order_usd && <p className="text-xs text-red-600 mt-1">{errors.meta_cost_per_order_usd}</p>}
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-gray-700 mb-1">رصيد الهدية الافتتاحي بالدولار (USD)</label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={data.opening_gift_usd}
+                                onChange={(e) => setData('opening_gift_usd', e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-mono dir-ltr text-left"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-gray-700 mb-1">رصيد الهدية الافتتاحي بالجنيه (EGP)</label>
+                            <input
+                                type="number"
+                                step="1"
+                                min="0"
+                                value={data.opening_gift_egp}
+                                onChange={(e) => setData('opening_gift_egp', e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-mono dir-ltr text-left"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-gray-700 mb-1">سعر الصرف الافتراضي: 1 USD = ? SAR</label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                value={data.exchange_rate_usd_sar}
+                                onChange={(e) => setData('exchange_rate_usd_sar', e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-mono dir-ltr text-left"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-gray-700 mb-1">سعر الصرف الافتراضي: 1 USD = ? EGP</label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                value={data.exchange_rate_usd_egp}
+                                onChange={(e) => setData('exchange_rate_usd_egp', e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-mono dir-ltr text-left"
+                            />
+                        </div>
+                    </div>
+
+                    {data.plans.length > 0 && (
+                        <div className="space-y-3 pt-2 border-t border-gray-100">
+                            <h4 className="text-xs font-bold text-gray-700">أسعار الباقات المستقلة (بالجنيه EGP والدولار USD):</h4>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs text-right border border-gray-200 rounded-xl overflow-hidden">
+                                    <thead className="bg-gray-50 text-gray-600 font-bold">
+                                        <tr>
+                                            <th className="p-3">الباقة</th>
+                                            <th className="p-3">شهري (EGP)</th>
+                                            <th className="p-3">سنوي (EGP)</th>
+                                            <th className="p-3">شهري (USD $)</th>
+                                            <th className="p-3">سنوي (USD $)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-gray-100">
+                                        {data.plans.map((p, idx) => (
+                                            <tr key={p.id}>
+                                                <td className="p-3 font-bold text-gray-800">{p.name}</td>
+                                                <td className="p-2">
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        value={p.price_monthly}
+                                                        onChange={(e) => handlePlanPriceChange(idx, 'price_monthly', e.target.value)}
+                                                        className="w-24 px-2 py-1.5 border border-gray-300 rounded-lg font-mono dir-ltr text-left"
+                                                    />
+                                                </td>
+                                                <td className="p-2">
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        value={p.price_yearly}
+                                                        onChange={(e) => handlePlanPriceChange(idx, 'price_yearly', e.target.value)}
+                                                        className="w-24 px-2 py-1.5 border border-gray-300 rounded-lg font-mono dir-ltr text-left"
+                                                    />
+                                                </td>
+                                                <td className="p-2">
+                                                    <input
+                                                        type="number"
+                                                        step="0.01"
+                                                        min="0"
+                                                        value={p.price_monthly_usd}
+                                                        onChange={(e) => handlePlanPriceChange(idx, 'price_monthly_usd', e.target.value)}
+                                                        className="w-24 px-2 py-1.5 border border-indigo-300 rounded-lg font-mono dir-ltr text-left bg-indigo-50/30"
+                                                    />
+                                                </td>
+                                                <td className="p-2">
+                                                    <input
+                                                        type="number"
+                                                        step="0.01"
+                                                        min="0"
+                                                        value={p.price_yearly_usd}
+                                                        onChange={(e) => handlePlanPriceChange(idx, 'price_yearly_usd', e.target.value)}
+                                                        className="w-24 px-2 py-1.5 border border-indigo-300 rounded-lg font-mono dir-ltr text-left bg-indigo-50/30"
+                                                    />
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="flex justify-end">
+                        <button
+                            type="submit"
+                            disabled={processing}
+                            className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50"
+                        >
+                            {processing ? 'جاري الحفظ...' : 'حفظ أسعار الدولار والصرف ✓'}
+                        </button>
+                    </div>
+                </form>
+            )}
 
             {viewMode === 'grid' ? (
                 /* Grid View */

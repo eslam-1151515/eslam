@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 
 <head>
@@ -305,14 +305,14 @@
                 } else {
                     const dedupId = (ordId && ordRef) ? ('ORDER_' + ordId + '_' + ordRef) : ('ORDER_' + ordRef);
                     if (typeof fbq !== 'undefined') {
-                        fbq('track', 'Purchase', { value: Number(totalValue), currency: 'EGP' }, { eventID: dedupId });
+                        fbq('track', 'Purchase', { value: Number(totalValue), currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP') }, { eventID: dedupId });
                     }
                     if (typeof ttq !== 'undefined') {
-                        ttq.track('PlaceAnOrder', { value: Number(totalValue), currency: 'EGP', event_id: dedupId });
-                        ttq.track('CompletePayment', { value: Number(totalValue), currency: 'EGP', event_id: dedupId });
+                        ttq.track('PlaceAnOrder', { value: Number(totalValue), currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP'), event_id: dedupId });
+                        ttq.track('CompletePayment', { value: Number(totalValue), currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP'), event_id: dedupId });
                     }
                     if (typeof snaptr !== 'undefined') {
-                        snaptr('track', 'PURCHASE', { price: Number(totalValue), currency: 'EGP', event_tag: dedupId, transaction_id: dedupId });
+                        snaptr('track', 'PURCHASE', { price: Number(totalValue), currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP'), event_tag: dedupId, transaction_id: dedupId });
                     }
                 }
                 sessionStorage.removeItem('orderSuccess');

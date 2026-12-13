@@ -34,6 +34,16 @@ class UpdateSettingRequest extends FormRequest
             'address' => ['nullable', 'string', 'max:500'],
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp,gif,svg', 'max:20480'],
             'main_categories' => ['nullable', 'array'],
+            'base_currency' => ['nullable', 'string', 'in:EGP,SAR,USD'],
+            'enabled_currencies' => ['nullable', 'array'],
+            'enabled_currencies.*' => ['string', 'in:EGP,SAR,USD'],
+            'exchange_rates' => ['nullable', 'array'],
+            'exchange_rates.SAR' => ['nullable', 'numeric', 'min:0.01'],
+            'exchange_rates.EGP' => ['nullable', 'numeric', 'min:0.01'],
+            'auto_detect_currency' => ['nullable', 'boolean'],
+            'vat_enabled' => ['nullable', 'boolean'],
+            'vat_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'vat_number' => ['nullable', 'string', 'max:30', 'regex:/^(\d{15})?$/'],
         ];
     }
 
@@ -53,6 +63,8 @@ class UpdateSettingRequest extends FormRequest
             'tiktok_pixel_id.max' => 'معرف تيك توك بيكسل طويل جداً (الحد الأقصى 5000 حرف)',
             'snapchat_pixel_id.max' => 'معرف سناب شات بيكسل طويل جداً (الحد الأقصى 5000 حرف)',
             'google_analytics_id.max' => 'معرف جوجل أناليتكس طويل جداً (الحد الأقصى 5000 حرف)',
+            'vat_number.regex' => 'الرقم الضريبي السعودي يجب أن يتكون من 15 رقماً بالضبط',
+            'vat_rate.numeric' => 'نسبة الضريبة يجب أن تكون رقماً',
         ];
     }
 }

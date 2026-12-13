@@ -4,12 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\CartItem;
 use App\Services\CartService;
+use App\Services\CurrencyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class StorefrontCartController extends Controller
 {
-    public function __construct(private CartService $cartService) {}
+    public function __construct(
+        private CartService $cartService,
+        private CurrencyService $currencyService
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -28,35 +32,48 @@ class StorefrontCartController extends Controller
         }
 
         $summary = $this->enrichSummary($this->cartService->getCartSummary($cart), $tenant);
+        $activeCurrency = $summary['currency'];
 
-        $items = $cart->activeItems()->with('product')->get()->map(fn($item) => [
-            'id'            => $item->id,
-            'product_id'    => $item->product_id,
-            'name'          => $item->product?->name ?? 'منتج محذوف',
-            'image'         => $item->product?->main_image_path
-                ? asset('storage/' . $item->product->main_image_path)
-                : ($item->product?->image_url ?? null),
-            'price'         => (float) $item->price,
-            'quantity'      => $item->quantity,
-            'total'         => $item->total,
-            'variant'       => null,
-            'selectedSize'  => $item->options['size'] ?? null,
-            'selectedColor' => $item->options['color'] ?? null,
-        ]);
+        $items = $cart->activeItems()->with('product')->get()->map(function ($item) use ($activeCurrency, $tenant) {
+            $unitPrice = $item->product
+                ? $item->product->getPriceInCurrency($activeCurrency, $tenant)
+                : $this->currencyService->convert((float) $item->price, $tenant?->base_currency ?? 'EGP', $activeCurrency, $tenant);
 
-        $savedItems = $cart->savedItems()->with('product')->get()->map(fn($item) => [
-            'id'            => $item->id,
-            'product_id'    => $item->product_id,
-            'name'          => $item->product?->name ?? 'منتج محذوف',
-            'image'         => $item->product?->main_image_path
-                ? asset('storage/' . $item->product->main_image_path)
-                : ($item->product?->image_url ?? null),
-            'price'         => (float) $item->price,
-            'quantity'      => $item->quantity,
-            'total'         => $item->total,
-            'selectedSize'  => $item->options['size'] ?? null,
-            'selectedColor' => $item->options['color'] ?? null,
-        ]);
+            return [
+                'id'            => $item->id,
+                'product_id'    => $item->product_id,
+                'name'          => $item->product?->name ?? 'منتج محذوف',
+                'image'         => $item->product?->main_image_path
+                    ? asset('storage/' . $item->product->main_image_path)
+                    : ($item->product?->image_url ?? null),
+                'price'         => (float) $unitPrice,
+                'quantity'      => $item->quantity,
+                'total'         => $this->currencyService->roundAmount($unitPrice * $item->quantity, $activeCurrency),
+                'variant'       => null,
+                'selectedSize'  => $item->options['size'] ?? null,
+                'selectedColor' => $item->options['color'] ?? null,
+            ];
+        });
+
+        $savedItems = $cart->savedItems()->with('product')->get()->map(function ($item) use ($activeCurrency, $tenant) {
+            $unitPrice = $item->product
+                ? $item->product->getPriceInCurrency($activeCurrency, $tenant)
+                : $this->currencyService->convert((float) $item->price, $tenant?->base_currency ?? 'EGP', $activeCurrency, $tenant);
+
+            return [
+                'id'            => $item->id,
+                'product_id'    => $item->product_id,
+                'name'          => $item->product?->name ?? 'منتج محذوف',
+                'image'         => $item->product?->main_image_path
+                    ? asset('storage/' . $item->product->main_image_path)
+                    : ($item->product?->image_url ?? null),
+                'price'         => (float) $unitPrice,
+                'quantity'      => $item->quantity,
+                'total'         => $this->currencyService->roundAmount($unitPrice * $item->quantity, $activeCurrency),
+                'selectedSize'  => $item->options['size'] ?? null,
+                'selectedColor' => $item->options['color'] ?? null,
+            ];
+        });
 
 
         // Get cross-sell recommendations for products in the cart
@@ -202,14 +219,34 @@ class StorefrontCartController extends Controller
 
     private function enrichSummary(array $summary, $tenant): array
     {
-        $settings = is_array($tenant->settings) ? $tenant->settings : json_decode($tenant->settings ?? '{}', true);
-        $taxRate  = (float) ($settings['tax_rate'] ?? $settings['tax'] ?? 0);
-        $subtotalAfterDiscount = max(0, $summary['subtotal'] - ($summary['discount'] ?? 0));
-        $taxAmount = round($subtotalAfterDiscount * ($taxRate / 100), 2);
+        $baseCurrency = $this->currencyService->normalizeCurrency($tenant?->base_currency);
+        $activeCurrency = app()->bound('store.currency')
+            ? app('store.currency')
+            : $this->currencyService->normalizeCurrency(session('store_currency') ?? $baseCurrency);
 
-        $summary['tax']      = $taxAmount;
-        $summary['tax_rate'] = $taxRate;
-        $summary['total']    = round($subtotalAfterDiscount + $taxAmount + ($summary['shipping'] ?? 0), 2);
+        $subtotal = $this->currencyService->convert((float) ($summary['subtotal'] ?? 0), $baseCurrency, $activeCurrency, $tenant);
+        $discount = $this->currencyService->convert((float) ($summary['discount'] ?? 0), $baseCurrency, $activeCurrency, $tenant);
+        $shipping = $this->currencyService->convert((float) ($summary['shipping'] ?? 0), $baseCurrency, $activeCurrency, $tenant);
+
+        $settings = is_array($tenant->settings) ? $tenant->settings : json_decode($tenant->settings ?? '{}', true);
+        $vatEnabled = (bool) ($tenant->vat_enabled ?? false);
+        $taxRate  = $vatEnabled
+            ? (float) ($tenant->vat_rate ?? 15.00)
+            : (float) ($settings['tax_rate'] ?? $settings['tax'] ?? 0);
+
+        $subtotalAfterDiscount = max(0, $subtotal - $discount);
+        $taxAmount = (float) $this->currencyService->roundAmount($subtotalAfterDiscount * ($taxRate / 100), $activeCurrency);
+
+        $summary['currency']      = $activeCurrency;
+        $summary['base_currency'] = $baseCurrency;
+        $summary['exchange_rate'] = $this->currencyService->getRate($baseCurrency, $activeCurrency, $tenant);
+        $summary['subtotal']      = $subtotal;
+        $summary['discount']      = $discount;
+        $summary['shipping']      = $shipping;
+        $summary['vat_enabled']   = $vatEnabled;
+        $summary['tax']           = $taxAmount;
+        $summary['tax_rate']      = $taxRate;
+        $summary['total']         = (float) $this->currencyService->roundAmount($subtotalAfterDiscount + $taxAmount + $shipping, $activeCurrency);
 
         return $summary;
     }

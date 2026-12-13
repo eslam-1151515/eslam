@@ -321,7 +321,17 @@
     {{-- Top bar --}}
     <nav class="topbar">
         <a href="/shop/" class="topbar-brand">{{ $tenant->name ?? 'المتجر' }}</a>
-        <a href="/shop/cart.html" class="topbar-back"><i class="fas fa-arrow-right"></i> العودة للسلة</a>
+        <div style="display:flex;align-items:center;gap:12px;">
+            @if(isset($enabledCurrencies) && count($enabledCurrencies) > 1)
+                <select id="checkout-currency-select" onchange="switchCheckoutCurrency(this.value)" style="background:rgba(255,255,255,0.18);color:#fff;border:1px solid rgba(255,255,255,0.35);border-radius:10px;padding:0.35rem 0.65rem;font-family:var(--font);font-size:0.82rem;font-weight:700;cursor:pointer;">
+                    @foreach($enabledCurrencies as $cCode)
+                        @php $cMeta = $currenciesMeta[$cCode] ?? ['flag' => '', 'symbol' => $cCode]; @endphp
+                        <option value="{{ $cCode }}" {{ ($activeCurrency ?? 'EGP') === $cCode ? 'selected' : '' }} style="color:#0f172a;">{{ $cMeta['flag'] }} {{ $cMeta['symbol'] }} ({{ $cCode }})</option>
+                    @endforeach
+                </select>
+            @endif
+            <a href="/shop/cart.html" class="topbar-back"><i class="fas fa-arrow-right"></i> العودة للسلة</a>
+        </div>
     </nav>
 
     {{-- Steps --}}
@@ -372,7 +382,7 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label class="form-label">رقم الهاتف *</label>
-                            <input type="tel" name="customer_phone" class="form-control" placeholder="01000000000" required>
+                            <input type="tel" name="customer_phone" class="form-control" placeholder="{{ ($countryCode ?? 'EG') === 'SA' ? '+9665XXXXXXXX أو 05XXXXXXXX' : '01000000000 أو +9665XXXXXXXX' }}" required>
                         </div>
                         <div class="form-group">
                             <label class="form-label">البريد الإلكتروني</label>
@@ -412,29 +422,44 @@
                             @foreach($paymentGateways as $gw)
                                 @php
                                     $gwId = $gw->provider ?? 'cod';
-                                    $title = match($gwId) {
-                                        'cod' => 'الدفع عند الاستلام',
-                                        default => 'الدفع الإلكتروني'
+                                    $title = $gw->display_name ?: match($gwId) {
+                                        'cod'     => 'الدفع عند الاستلام',
+                                        'moyasar' => 'ميسر (مدى / فيزا / أبل باي)',
+                                        'tap'     => 'تاب (مدى / فيزا / أبل باي)',
+                                        'tamara'  => 'تمارا (قسّمها على 3 أو 4 دفعات)',
+                                        'tabby'   => 'تابي (اشتر الآن وادفع لاحقاً)',
+                                        'paymob'  => 'باي موب (بطاقات / محافظ)',
+                                        'kashier' => 'كاشير (بطاقات / محافظ)',
+                                        'fawry'   => 'فوري',
+                                        default   => 'الدفع الإلكتروني'
                                     };
                                     $desc = $gw->display_description ?: match($gwId) {
-                                        'cod' => 'ادفع نقداً عند وصول طلبك',
-                                        'paymob' => 'ادفع بأمان عبر الفيزا، ماستركارد، ميزة والمحافظ الإلكترونية',
+                                        'cod'     => 'ادفع نقداً عند وصول طلبك',
+                                        'moyasar' => 'ادفع بأمان عبر مدى، فيزا، ماستركارد، وأبل باي',
+                                        'tap'     => 'ادفع بأمان عبر مدى، أبل باي، والبطاقات الائتمانية',
+                                        'tamara'  => 'قسّم فاتورتك على دفعات بدون فوائد (متاح بالريال السعودي)',
+                                        'tabby'   => 'قسّمها على 4 دفعات شهرية بدون فوائد (متاح بالريال السعودي)',
+                                        'paymob'  => 'ادفع بأمان عبر الفيزا، ماستركارد، ميزة والمحافظ الإلكترونية',
                                         'kashier' => 'ادفع بأمان عبر البطاقات والمحافظ الإلكترونية',
-                                        'fawry' => 'ادفع برقم مرجعي عبر أي منفذ فوري في مصر',
-                                        default => ''
+                                        'fawry'   => 'ادفع برقم مرجعي عبر أي منفذ فوري في مصر',
+                                        default   => ''
                                     };
                                     $badge = match($gwId) {
-                                        'paymob' => '/images/payments/cards_meeza_badge.svg',
+                                        'paymob'  => '/images/payments/cards_meeza_badge.svg',
                                         'kashier' => '/images/payments/cards_meeza_badge.svg',
-                                        'fawry' => '/images/payments/fawry.svg',
-                                        default => null
+                                        'fawry'   => '/images/payments/fawry.svg',
+                                        default   => null
                                     };
                                     $icon = match($gwId) {
-                                        'cod' => '🏠',
-                                        'paymob' => '💳',
+                                        'cod'     => '🏠',
+                                        'moyasar' => '🇸🇦',
+                                        'tap'     => '💳',
+                                        'tamara'  => '🛍️',
+                                        'tabby'   => '✨',
+                                        'paymob'  => '💳',
                                         'kashier' => '🟢',
-                                        'fawry' => '🟡',
-                                        default => '💳'
+                                        'fawry'   => '🟡',
+                                        default   => '💳'
                                     };
                                     $isSelected = $isFirst;
                                     $isFirst = false;
@@ -464,6 +489,8 @@
                             </label>
                         @endif
                     </div>
+
+                    <div id="currency-gateway-notice" style="display:none;margin-top:1rem;padding:0.85rem 1rem;border-radius:12px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:0.84rem;font-weight:700;"></div>
 
                     <!-- حفظ العنوان للمرات القادمة -->
                     <div class="terms-row" style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px dashed #e5e7eb;">
@@ -514,8 +541,14 @@
                     </div>
                     <div class="summary-row" id="discount-row" style="display:none; color:#16a34a; font-weight:700;">
                         <span>الخصم (<span id="coupon-code-lbl"></span>)</span>
-                        <span id="summary-discount">-0 ج.م</span>
+                        <span id="summary-discount">-0</span>
                     </div>
+                    @if($vatEnabled ?? false)
+                    <div class="summary-row" id="vat-row">
+                        <span>ضريبة القيمة المضافة ({{ $vatRate ?? 15 }}%)</span>
+                        <span id="summary-vat">—</span>
+                    </div>
+                    @endif
                     <div class="summary-row" id="shipping-row">
                         <span>الشحن</span>
                         <span id="summary-shipping" style="color:#22c55e;">—</span>
@@ -552,7 +585,82 @@ let cartItems      = [];
 let governorates   = [];
 let shippingCost   = 0;
 
-const fmt = (n) => Number(n).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' ج.م';
+let activeCurrency  = @json($activeCurrency ?? 'EGP');
+const baseCurrency  = @json($baseCurrency ?? 'EGP');
+const exchangeRates = @json($exchangeRates ?? ['USD' => 1, 'SAR' => 3.75, 'EGP' => 50]);
+const vatEnabled    = @json($vatEnabled ?? false);
+const vatRate       = @json((float) ($vatRate ?? 15.00));
+const gatewaySupportedCurrencies = @json($gatewaySupportedCurrencies ?? []);
+
+const roundCurr = (n, c = activeCurrency) => (c === 'USD' ? Math.round(Number(n || 0) * 100) / 100 : Math.round(Number(n || 0)));
+const convertCurr = (n, from = baseCurrency, to = activeCurrency) => {
+    const val = Number(n || 0);
+    if (!val || from === to) return roundCurr(val, to);
+    const fr = Number(exchangeRates[from] || 1);
+    const tr = Number(exchangeRates[to] || 1);
+    return fr > 0 ? roundCurr((val / fr) * tr, to) : roundCurr(val, to);
+};
+
+const fmt = (n, c = activeCurrency) => {
+    const val = roundCurr(n, c);
+    if (c === 'USD') {
+        const isWhole = Math.abs(val - Math.round(val)) < 0.0001;
+        return '$' + new Intl.NumberFormat('en-US', { minimumFractionDigits: isWhole ? 0 : 2, maximumFractionDigits: 2 }).format(val);
+    }
+    if (c === 'SAR') {
+        return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(val) + ' ر.س';
+    }
+    return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(val) + ' ج.م';
+};
+
+function updateGatewayCurrencyNotice() {
+    const box = document.getElementById('currency-gateway-notice');
+    if (!box) return;
+    const selected = document.querySelector('input[name="payment_method"]:checked')?.value || 'cod';
+    const supported = gatewaySupportedCurrencies[selected] || [baseCurrency];
+    if (selected === 'cod' || supported.includes(activeCurrency)) {
+        box.style.display = 'none';
+        box.textContent = '';
+    } else {
+        const fallbackCurr = supported.includes(baseCurrency) ? baseCurrency : supported[0];
+        box.textContent = `⚠️ تنبيه: بوابة الدفع المختارة تدعم (${supported.join(' / ')}) فقط. سيتم تحويل قيمة الطلب تلقائياً للدفع بعملة ${fallbackCurr} عند الانتقال لبوابة الدفع.`;
+        box.style.display = 'block';
+    }
+}
+
+async function switchCheckoutCurrency(newCurr) {
+    if (!newCurr || newCurr === activeCurrency) return;
+    activeCurrency = newCurr;
+    try {
+        localStorage.setItem('store_currency', newCurr);
+        const cart = JSON.parse(localStorage.getItem('bird_cart') || '[]');
+        const updated = cart.map(item => {
+            const itemCurr = item.currency || baseCurrency;
+            const bp = item.base_price !== undefined ? Number(item.base_price) : convertCurr(item.price || 0, itemCurr, baseCurrency);
+            let np = convertCurr(bp, baseCurrency, newCurr);
+            if (item.currency_prices && item.currency_prices[newCurr] > 0) np = roundCurr(item.currency_prices[newCurr], newCurr);
+            return Object.assign({}, item, { base_price: bp, price: np, currency: newCurr });
+        });
+        localStorage.setItem('bird_cart', JSON.stringify(updated));
+    } catch(e) {}
+
+    try {
+        await fetch('/api/currency/switch', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content || ''
+            },
+            body: JSON.stringify({ currency: newCurr })
+        });
+    } catch(e) {}
+
+    loadCart();
+    renderGovernorateOptions();
+    renderSummary();
+    updateGatewayCurrencyNotice();
+}
 
 let appliedDiscount = 0;
 let appliedCouponCode = null;
@@ -562,6 +670,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadCart();
     await loadGovernorates();
     renderSummary();
+    updateGatewayCurrencyNotice();
     loadCheckoutRecommendations();
 
     // Load saved customer info if present
@@ -798,6 +907,26 @@ function loadCart() {
     `).join('');
 }
 
+function renderGovernorateOptions() {
+    const sel = document.getElementById('governorate-select');
+    if (!sel) return;
+    const prevVal = sel.value;
+    if (!governorates.length) {
+        sel.innerHTML = '<option value="">لا توجد محافظات متاحة</option>';
+        return;
+    }
+    sel.innerHTML = '<option value="">اختر المحافظة / المنطقة</option>' +
+        governorates.map(g => {
+            const convertedPrice = g.price > 0 ? convertCurr(g.price, baseCurrency, activeCurrency) : 0;
+            return `<option value="${g.id}" data-base-price="${g.price}" data-price="${convertedPrice}">${g.name} — ${convertedPrice > 0 ? fmt(convertedPrice) : 'شحن مجاني'}</option>`;
+        }).join('');
+    if (prevVal) {
+        sel.value = prevVal;
+        const opt = sel.options[sel.selectedIndex];
+        shippingCost = opt ? parseFloat(opt.dataset.price || 0) : 0;
+    }
+}
+
 // ─── Load governorates ───────────────────────────────────────────────────────
 async function loadGovernorates() {
     try {
@@ -806,21 +935,15 @@ async function loadGovernorates() {
         governorates = (data.data || []).filter(g => g.is_active);
     } catch { governorates = []; }
 
+    renderGovernorateOptions();
     const sel = document.getElementById('governorate-select');
-    if (!governorates.length) {
-        sel.innerHTML = '<option value="">لا توجد محافظات متاحة</option>';
-        return;
+    if (sel) {
+        sel.addEventListener('change', () => {
+            const opt  = sel.options[sel.selectedIndex];
+            shippingCost = parseFloat(opt?.dataset.price || 0);
+            renderSummary();
+        });
     }
-    sel.innerHTML = '<option value="">اختر المحافظة</option>' +
-        governorates.map(g =>
-            `<option value="${g.id}" data-price="${g.price}">${g.name} — ${g.price > 0 ? fmt(g.price) : 'شحن مجاني'}</option>`
-        ).join('');
-
-    sel.addEventListener('change', () => {
-        const opt  = sel.options[sel.selectedIndex];
-        shippingCost = parseFloat(opt.dataset.price || 0);
-        renderSummary();
-    });
 }
 
 function hasCalculatedShipping() {
@@ -834,25 +957,26 @@ function renderSummary() {
     const govSel = document.getElementById('governorate-select');
     const isGovSelected = govSel && govSel.value !== '';
 
+    const taxable = Math.max(0, subtotal - appliedDiscount);
+    const vatAmount = vatEnabled ? roundCurr(taxable * (vatRate / 100), activeCurrency) : 0;
+    const vatEl = document.getElementById('summary-vat');
+    if (vatEl) vatEl.textContent = fmt(vatAmount);
+
     let shippingText = '';
-    let totalText = '';
+    let totalVal = taxable + vatAmount;
 
     if (!hasCalc) {
         shippingText = 'مجاني';
-        totalText = fmt(Math.max(0, subtotal - appliedDiscount));
+    } else if (!isGovSelected) {
+        shippingText = 'غير محدد';
     } else {
-        if (!isGovSelected) {
-            shippingText = 'غير محدد';
-            totalText = fmt(Math.max(0, subtotal - appliedDiscount));
-        } else {
-            shippingText = shippingCost > 0 ? fmt(shippingCost) : 'مجاني';
-            totalText = fmt(Math.max(0, subtotal - appliedDiscount + shippingCost));
-        }
+        shippingText = shippingCost > 0 ? fmt(shippingCost) : 'مجاني';
+        totalVal += shippingCost;
     }
 
     document.getElementById('summary-subtotal').textContent = fmt(subtotal);
     document.getElementById('summary-shipping').textContent = shippingText;
-    document.getElementById('summary-total').textContent    = totalText;
+    document.getElementById('summary-total').textContent    = fmt(totalVal);
 }
 
 // ─── Apply Coupon ────────────────────────────────────────────────────────────
@@ -924,6 +1048,7 @@ function selectPayment(method, el) {
     if (transferDetails) {
         transferDetails.classList.toggle('show', method === 'transfer');
     }
+    updateGatewayCurrencyNotice();
 }
 
 // ─── Place order ─────────────────────────────────────────────────────────────
@@ -950,19 +1075,23 @@ async function placeOrder(e) {
     const fData  = new FormData(form);
     const fields = Object.fromEntries(fData.entries());
 
-    // Validate phone format and normalize it
-    let phone = fields.customer_phone ? fields.customer_phone.trim().replace(/\s+/g, '') : '';
+    // Validate phone format and normalize it (Egypt +20 / 01, Saudi +966 / 05, International)
+    let phone = fields.customer_phone ? fields.customer_phone.trim().replace(/[\s\-]+/g, '') : '';
     if (phone.startsWith('+201')) {
         phone = phone.substring(2);
     } else if (phone.startsWith('201')) {
         phone = '0' + phone.substring(1);
     } else if (phone.startsWith('00201')) {
         phone = phone.substring(4);
+    } else if (phone.startsWith('00966')) {
+        phone = '+966' + phone.substring(5);
+    } else if (phone.startsWith('9665') && phone.length === 12) {
+        phone = '+966' + phone.substring(3);
     }
 
-    const phoneRegex = /^01[0125]\d{8}$/;
+    const phoneRegex = /^(01[0125]\d{8}|(?:\+?966|0)?5\d{8}|\+?[0-9]{7,15})$/;
     if (!phone || !phoneRegex.test(phone)) {
-        showError('يرجى إدخال رقم هاتف مصري صحيح مكون من 11 رقم ويبدأ بـ 01 (مثل: 01012345678).');
+        showError('يرجى إدخال رقم هاتف صحيح (مصري مثل 01012345678 أو سعودي مثل +966501234567).');
         const phoneInput = form.querySelector('input[name="customer_phone"]');
         if (phoneInput) phoneInput.focus();
         return;
@@ -1002,6 +1131,7 @@ async function placeOrder(e) {
         customer_address: fields.customer_address,
         governorate_id:   parseInt(fields.governorate_id),
         payment_method:   fields.payment_method,
+        currency:         activeCurrency,
         coupon_code:      appliedCouponCode,
         save_address:     saveChk ? saveChk.checked : false,
         terms:            true,

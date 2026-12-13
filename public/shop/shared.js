@@ -111,7 +111,7 @@
       try {
         var fbParams = {
           value: val,
-          currency: 'EGP',
+          currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP'),
           content_type: 'product',
           content_ids: contentIds,
           num_items: (items || []).length
@@ -134,7 +134,7 @@
         });
         ttq.track('CompletePayment', {
           value: val,
-          currency: 'EGP',
+          currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP'),
           content_type: 'product',
           contents: ttContents,
           event_id: eventId
@@ -147,7 +147,7 @@
       try {
         snaptr('track', 'PURCHASE', {
           price: val,
-          currency: 'EGP',
+          currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP'),
           event_tag: eventId,
           transaction_id: eventId,
           item_ids: contentIds
@@ -161,7 +161,7 @@
         gtag('event', 'purchase', {
           transaction_id: eventId,
           value: val,
-          currency: 'EGP',
+          currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP'),
           items: (items || []).map(function(i) {
             return {
               item_id: String(i.id || i.product_id || ''),
@@ -180,8 +180,11 @@
     .then(function(r){ return r.json(); })
     .then(function(json){
       var data = json && json.data ? json.data : {};
-      // حفظ الـ settings عشان باقي الصفحة تستخدمهم
-      window.__SITE_SETTINGS__ = data;
+      // حفظ الـ settings عشان باقي الصفحة تستخدمهم (دمج مع الموجود في head)
+      window.__SITE_SETTINGS__ = Object.assign({}, window.__SITE_SETTINGS__ || {}, data);
+      if (window.StoreCurrency && typeof window.StoreCurrency.refreshUI === 'function') {
+        window.StoreCurrency.refreshUI();
+      }
       renderCustomMenus();
 
       if (data.facebook_pixel_id) {
@@ -396,30 +399,326 @@ function injectStorefrontLangSwitcher() {
 
 function createEl(tag, cls){const el=document.createElement(tag); if(cls) el.className=cls; return el;}
 
-function formatEGP(amount){
-  const val = Math.round(Number(amount||0));
-  const currentLang = getStorefrontLang();
-  if (currentLang === 'en') {
-    return new Intl.NumberFormat('en-US',{maximumFractionDigits:0}).format(val) + ' EGP';
+// ─── Multi-Currency Engine (SAR / USD / EGP) ──────────────────────────────────
+window.StoreCurrency = (function() {
+  const DEFAULT_RATES = { USD: 1, SAR: 3.75, EGP: 50 };
+  const META = {
+    SAR: { code: 'SAR', flag: '🇸🇦', symbol: 'ر.س', name_ar: 'ريال سعودي', name_en: 'SAR', decimals: 0 },
+    USD: { code: 'USD', flag: '🇺🇸', symbol: '$',   name_ar: 'دولار',      name_en: 'USD', decimals: 2 },
+    EGP: { code: 'EGP', flag: '🇪🇬', symbol: 'ج.م', name_ar: 'جنيه مصري',  name_en: 'EGP', decimals: 0 },
+  };
+  const SAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1124.14 1256.39" fill="currentColor" style="display:inline-block;width:0.95em;height:0.95em;vertical-align:-0.12em;" aria-label="ر.س" role="img"><path d="M699.62,1113.02h0c-20.06,44.48-33.32,92.75-38.4,143.37l424.51-90.24c20.06-44.47,33.31-92.75,38.4-143.37l-424.51,90.24Z"/><path d="M1085.73,895.8c20.06-44.47,33.32-92.75,38.4-143.37l-330.68,70.33v-135.2l292.27-62.11c20.06-44.47,33.32-92.75,38.4-143.37l-330.68,70.27V66.13c-50.67,28.45-95.67,66.32-132.25,110.99v403.35l-132.25,28.11V0c-50.67,28.44-95.67,66.32-132.25,110.99v525.69l-295.91,62.88c-20.06,44.47-33.33,92.75-38.42,143.37l334.33-71.05v170.26l-358.3,76.14c-20.06,44.47-33.32,92.75-38.4,143.37l375.04-79.7c30.53-6.35,56.77-24.4,73.83-49.24l68.78-101.97v-.02c7.14-10.55,11.3-23.27,11.3-36.97v-149.98l132.25-28.11v270.4l424.53-90.28Z"/></svg>';
+
+  function getSettings() {
+    return window.__SITE_SETTINGS__ || {};
   }
-  return new Intl.NumberFormat('en-US',{maximumFractionDigits:0}).format(val) + ' جنيه';
+
+  function getBaseCurrency() {
+    const base = String(getSettings().base_currency || 'EGP').toUpperCase();
+    return META[base] ? base : 'EGP';
+  }
+
+  function getEnabledCurrencies() {
+    const list = getSettings().enabled_currencies;
+    if (Array.isArray(list) && list.length > 0) {
+      return list.map(c => String(c).toUpperCase()).filter(c => !!META[c]);
+    }
+    return ['SAR', 'USD', 'EGP'];
+  }
+
+  function getActiveCurrency() {
+    const s = getSettings();
+    const enabled = getEnabledCurrencies();
+    let curr = String(s.currency || localStorage.getItem('store_currency') || getBaseCurrency()).toUpperCase();
+    if (!META[curr] || !enabled.includes(curr)) {
+      curr = getBaseCurrency();
+    }
+    return curr;
+  }
+
+  function getRates() {
+    const r = getSettings().exchange_rates;
+    return Object.assign({}, DEFAULT_RATES, (r && typeof r === 'object') ? r : {});
+  }
+
+  function roundAmount(amount, currency) {
+    const curr = String(currency || getActiveCurrency()).toUpperCase();
+    const val = Number(amount || 0);
+    if (curr === 'USD') return Math.round(val * 100) / 100;
+    return Math.round(val);
+  }
+
+  function convert(amount, fromCurrency, toCurrency) {
+    const from = String(fromCurrency || getBaseCurrency()).toUpperCase();
+    const to = String(toCurrency || getActiveCurrency()).toUpperCase();
+    const val = Number(amount || 0);
+    if (!val || from === to) return roundAmount(val, to);
+    const rates = getRates();
+    const fromRate = Number(rates[from] || 1);
+    const toRate = Number(rates[to] || 1);
+    if (fromRate <= 0) return roundAmount(val, to);
+    return roundAmount((val / fromRate) * toRate, to);
+  }
+
+  function getProductPrice(product, field = 'price_after') {
+    if (!product) return 0;
+    const active = getActiveCurrency();
+    const base = getBaseCurrency();
+    const baseVal = Number(product[field] ?? product.price_after ?? product.price ?? 0);
+    if ((field === 'price_after' || field === 'price') && product.currency_prices && typeof product.currency_prices === 'object') {
+      const custom = product.currency_prices[active];
+      if (custom !== undefined && custom !== null && custom !== '' && Number(custom) > 0) {
+        return roundAmount(Number(custom), active);
+      }
+    }
+    return convert(baseVal, base, active);
+  }
+
+  function formatNumber(amount, currency) {
+    const curr = String(currency || getActiveCurrency()).toUpperCase();
+    const val = roundAmount(amount, curr);
+    if (curr === 'USD') {
+      const isWhole = Math.abs(val - Math.round(val)) < 0.0001;
+      return new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: isWhole ? 0 : 2,
+        maximumFractionDigits: 2,
+      }).format(val);
+    }
+    return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(val);
+  }
+
+  function format(amount, currency, withHtml = true) {
+    const curr = String(currency || getActiveCurrency()).toUpperCase();
+    const numStr = formatNumber(amount, curr);
+    if (curr === 'USD') return '$' + numStr;
+    if (curr === 'SAR') {
+      return withHtml ? `${numStr} ${SAR_SVG}` : `${numStr} ر.س`;
+    }
+    const lang = (typeof getStorefrontLang === 'function') ? getStorefrontLang() : 'ar';
+    return lang === 'en' ? `${numStr} EGP` : `${numStr} ج.م`;
+  }
+
+  function recalculateCartCurrency(newCurrency) {
+    try {
+      const cart = JSON.parse(localStorage.getItem('bird_cart') || '[]');
+      if (!Array.isArray(cart) || cart.length === 0) return;
+      const base = getBaseCurrency();
+      let changed = false;
+      const updated = cart.map(item => {
+        const itemCurr = String(item.currency || base).toUpperCase();
+        const basePrice = item.base_price !== undefined ? Number(item.base_price) : convert(Number(item.price || 0), itemCurr, base);
+        let newPrice = convert(basePrice, base, newCurrency);
+        if (item.currency_prices && item.currency_prices[newCurrency] > 0) {
+          newPrice = roundAmount(Number(item.currency_prices[newCurrency]), newCurrency);
+        }
+        if (Number(item.price) !== newPrice || item.currency !== newCurrency) {
+          changed = true;
+        }
+        return Object.assign({}, item, {
+          base_price: basePrice,
+          price: newPrice,
+          currency: newCurrency,
+        });
+      });
+      if (changed) {
+        localStorage.setItem('bird_cart', JSON.stringify(updated));
+        if (typeof updateCartCount === 'function') updateCartCount();
+      }
+    } catch (e) {}
+  }
+
+  function updateDomPrices() {
+    const active = getActiveCurrency();
+    const base = getBaseCurrency();
+    document.querySelectorAll('[data-price-base]').forEach(el => {
+      const baseVal = Number(el.dataset.priceBase || 0);
+      let cp = null;
+      if (el.dataset.currencyPrices) {
+        try { cp = JSON.parse(el.dataset.currencyPrices); } catch(e) {}
+      }
+      const val = (cp && cp[active] > 0) ? roundAmount(cp[active], active) : convert(baseVal, base, active);
+      el.innerHTML = format(val, active, true);
+    });
+
+    document.querySelectorAll('.btn-add[data-base-price]').forEach(btn => {
+      const baseVal = Number(btn.dataset.basePrice || 0);
+      let cp = null;
+      if (btn.dataset.currencyPrices) {
+        try { cp = JSON.parse(btn.dataset.currencyPrices); } catch(e) {}
+      }
+      const val = (cp && cp[active] > 0) ? roundAmount(cp[active], active) : convert(baseVal, base, active);
+      btn.dataset.price = val;
+    });
+  }
+
+  function refreshUI() {
+    const active = getActiveCurrency();
+    const meta = META[active] || META.EGP;
+    document.querySelectorAll('.currency-current-label').forEach(el => {
+      el.innerHTML = `${meta.flag} <span>${meta.symbol}</span>`;
+    });
+    document.querySelectorAll('.currency-option-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.currency === active);
+    });
+    updateDomPrices();
+  }
+
+  async function switchCurrency(code) {
+    const target = String(code || '').toUpperCase();
+    const enabled = getEnabledCurrencies();
+    if (!META[target] || !enabled.includes(target)) return;
+
+    window.__SITE_SETTINGS__ = Object.assign({}, window.__SITE_SETTINGS__ || {}, { currency: target });
+    localStorage.setItem('store_currency', target);
+    recalculateCartCurrency(target);
+    refreshUI();
+
+    try {
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+      await fetch('/api/currency/switch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+        },
+        body: JSON.stringify({ currency: target }),
+      });
+    } catch (e) {}
+
+    window.dispatchEvent(new CustomEvent('store:currency-changed', { detail: { currency: target } }));
+  }
+
+  function injectSwitchers() {
+    const enabled = getEnabledCurrencies();
+    if (enabled.length <= 1) return;
+    const active = getActiveCurrency();
+    const activeMeta = META[active] || META.EGP;
+
+    // 1. Header switcher inside .icons (or .header-inner)
+    const iconsWrap = document.querySelector('.header .icons');
+    if (iconsWrap && !document.getElementById('headerCurrencySwitcher')) {
+      const wrap = document.createElement('div');
+      wrap.id = 'headerCurrencySwitcher';
+      wrap.className = 'currency-switcher-wrap';
+      wrap.style.cssText = 'position:relative;display:inline-flex;align-items:center;';
+
+      const optionsHtml = enabled.map(c => {
+        const m = META[c];
+        return `<button type="button" class="currency-option-btn ${c === active ? 'active' : ''}" data-currency="${c}" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:none;background:${c === active ? '#f1f5f9' : 'transparent'};cursor:pointer;font-family:inherit;font-size:0.85rem;font-weight:700;color:#0f172a;text-align:right;border-radius:8px;">
+          <span>${m.flag}</span><span>${m.symbol}</span><span style="font-size:0.75rem;color:#64748b;margin-inline-start:auto;">${m.code}</span>
+        </button>`;
+      }).join('');
+
+      wrap.innerHTML = `
+        <button type="button" id="currencyDropdownBtn" class="currency-current-label" aria-label="تغيير العملة" style="display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:10px;border:1px solid rgba(0,0,0,0.12);background:rgba(255,255,255,0.92);color:#0f172a;font-family:inherit;font-size:0.82rem;font-weight:800;cursor:pointer;white-space:nowrap;">
+          ${activeMeta.flag} <span>${activeMeta.symbol}</span>
+        </button>
+        <div id="currencyDropdownMenu" style="display:none;position:absolute;top:calc(100% + 6px);inset-inline-end:0;min-width:150px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:6px;box-shadow:0 10px 25px rgba(0,0,0,0.12);z-index:9999;">
+          ${optionsHtml}
+        </div>
+      `;
+
+      const toggleBtn = iconsWrap.querySelector('.menu-toggle');
+      if (toggleBtn) {
+        iconsWrap.insertBefore(wrap, toggleBtn);
+      } else {
+        iconsWrap.appendChild(wrap);
+      }
+
+      const btn = wrap.querySelector('#currencyDropdownBtn');
+      const menu = wrap.querySelector('#currencyDropdownMenu');
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+      });
+      document.addEventListener('click', () => { menu.style.display = 'none'; });
+      wrap.querySelectorAll('.currency-option-btn').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+          e.stopPropagation();
+          menu.style.display = 'none';
+          switchCurrency(opt.dataset.currency);
+        });
+      });
+    }
+
+    // 2. Mobile navigation drawer switcher inside .header .nav
+    const navWrap = document.querySelector('.header .nav');
+    if (navWrap && !document.getElementById('mobileCurrencySwitcher')) {
+      const mWrap = document.createElement('div');
+      mWrap.id = 'mobileCurrencySwitcher';
+      mWrap.className = 'mobile-currency-switcher';
+      mWrap.style.cssText = 'display:none;padding:12px 16px;border-top:1px solid rgba(0,0,0,0.08);margin-top:8px;gap:6px;flex-wrap:wrap;align-items:center;';
+      mWrap.innerHTML = enabled.map(c => {
+        const m = META[c];
+        return `<button type="button" class="currency-option-btn ${c === active ? 'active' : ''}" data-currency="${c}" style="display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border-radius:8px;border:1px solid #cbd5e1;background:${c === active ? '#0f172a' : '#fff'};color:${c === active ? '#fff' : '#0f172a'};font-family:inherit;font-size:0.8rem;font-weight:700;cursor:pointer;">
+          ${m.flag} ${m.symbol}
+        </button>`;
+      }).join('');
+
+      if (!document.getElementById('mobileCurrencyStyle')) {
+        const st = document.createElement('style');
+        st.id = 'mobileCurrencyStyle';
+        st.textContent = '@media (max-width: 900px) { .header .nav.open #mobileCurrencySwitcher { display: flex !important; } }';
+        document.head.appendChild(st);
+      }
+
+      navWrap.appendChild(mWrap);
+      mWrap.querySelectorAll('.currency-option-btn').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          switchCurrency(opt.dataset.currency);
+        });
+      });
+    }
+  }
+
+  return {
+    META,
+    SAR_SVG,
+    getBaseCurrency,
+    getEnabledCurrencies,
+    getActiveCurrency,
+    getRates,
+    roundAmount,
+    convert,
+    getProductPrice,
+    formatNumber,
+    format,
+    switchCurrency,
+    refreshUI,
+    injectSwitchers,
+    recalculateCartCurrency,
+  };
+})();
+
+function formatEGP(amount){
+  return window.StoreCurrency.format(amount);
 }
 
-function formatPrice(after, before){
-  const now = Math.round(Number(after ?? 0));
-  const priceNow = formatEGP(now);
-  const beforeVal = (before!=null)? Math.round(Number(before)) : null;
-  const hasDiscount = beforeVal && beforeVal>now;
-  
+function formatPrice(after, before, productObj){
+  const active = window.StoreCurrency.getActiveCurrency();
+  const base = window.StoreCurrency.getBaseCurrency();
+  const now = productObj
+    ? window.StoreCurrency.getProductPrice(productObj, 'price_after')
+    : window.StoreCurrency.convert(after ?? 0, base, active);
+  const priceNow = window.StoreCurrency.format(now, active, true);
+  const beforeVal = (before != null && Number(before) > 0)
+    ? window.StoreCurrency.convert(before, base, active)
+    : null;
+  const hasDiscount = beforeVal && beforeVal > now;
+  const cpAttr = productObj && productObj.currency_prices ? ` data-currency-prices='${JSON.stringify(productObj.currency_prices)}'` : '';
+
   if (hasDiscount) {
     return `<div class='price-block'>
       <div class='price-row'>
-        <span class='price-now'>${priceNow}</span>
-        <span class='old'>${formatEGP(beforeVal)}</span>
+        <span class='price-now' data-price-base='${Number(after ?? 0)}'${cpAttr}>${priceNow}</span>
+        <span class='old' data-price-base='${Number(before)}'>${window.StoreCurrency.format(beforeVal, active, true)}</span>
       </div>
     </div>`;
   } else {
-    return `<div class='price-block'><div class='price-row'><span class='price-now'>${priceNow}</span></div></div>`;
+    return `<div class='price-block'><div class='price-row'><span class='price-now' data-price-base='${Number(after ?? 0)}'${cpAttr}>${priceNow}</span></div></div>`;
   }
 }
 
@@ -490,7 +789,7 @@ function productCard(p){
   const body = createEl('div','body');
   const titleLink = createEl('a'); titleLink.href = `/shop/product.html?id=${p.id}`; titleLink.style.textDecoration='none'; titleLink.style.color='inherit'; titleLink.style.width='100%';
   const title = createEl('h3','title'); title.textContent = p.name || ''; titleLink.appendChild(title);
-  const price = createEl('div'); price.style.width='100%'; price.innerHTML = formatPrice(p.price_after, p.price_before);
+  const price = createEl('div'); price.style.width='100%'; price.innerHTML = formatPrice(p.price_after, p.price_before, p);
   
   const parseArrayField = (v) => {
     if (!v) return [];
@@ -523,7 +822,11 @@ function productCard(p){
   addBtn.textContent = addText;
   addBtn.dataset.id = p.id;
   addBtn.dataset.name = p.name || '';
-  addBtn.dataset.price = p.price_after || 0;
+  addBtn.dataset.basePrice = p.price_after || 0;
+  addBtn.dataset.price = window.StoreCurrency.getProductPrice(p, 'price_after');
+  if (p.currency_prices) {
+    addBtn.dataset.currencyPrices = JSON.stringify(p.currency_prices);
+  }
   addBtn.dataset.image = p.image_url || '';
   addBtn.dataset.shipping = p.shipping_type || 'free';
   addBtn.dataset.priceBefore = p.price_before || 0;
@@ -779,6 +1082,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   
   // Inject switcher and translate DOM
   injectStorefrontLangSwitcher();
+  window.StoreCurrency.injectSwitchers();
   translateDOM();
   renderCustomMenus();
   
@@ -825,7 +1129,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
           content_ids: [btn.dataset.id],
           content_type: 'product',
           value: Number(btn.dataset.price)||0,
-          currency: 'EGP'
+          currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP')
         });
       }
       if (typeof ttq !== 'undefined') {
@@ -838,7 +1142,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
           }],
           content_type: 'product',
           value: Number(btn.dataset.price)||0,
-          currency: 'EGP'
+          currency: (window.StoreCurrency ? window.StoreCurrency.getActiveCurrency() : 'EGP')
         });
       }
     }
@@ -1357,7 +1661,7 @@ window.openQuickAddModal = function(productId) {
       const hasColors = p.colors && p.colors.length > 0;
 
       const fmt = (n) => {
-        return new Intl.NumberFormat('en-EG', { maximumFractionDigits: 0 }).format(Math.round(parseFloat(n || 0))) + ' EGP';
+        return window.StoreCurrency.format(n);
       };
 
       let html = `
