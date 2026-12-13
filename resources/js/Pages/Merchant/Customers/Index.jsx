@@ -38,8 +38,10 @@ export default function CustomersIndex({ customers, filters }) {
         }
     };
 
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const formatCurrency = (amount) => {
-        return Number(amount).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' ج.م';
+        return Number(amount).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' ' + currencySymbol;
     };
 
     return (

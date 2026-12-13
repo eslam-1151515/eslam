@@ -1117,7 +1117,7 @@
       const priceOldEl = document.getElementById('mainPriceOld');
       
       if (priceNowEl) {
-        priceNowEl.textContent = BirdCart.formatEGP(totalBundlePrice);
+        priceNowEl.innerHTML = BirdCart.formatEGP(totalBundlePrice);
       }
       
       if (priceOldEl) {
@@ -1547,7 +1547,7 @@
 
       const priceNowEl = document.getElementById('mainPriceNow');
       if (priceNowEl) {
-        priceNowEl.textContent = BirdCart.formatEGP(productTotal);
+        priceNowEl.innerHTML = BirdCart.formatEGP(productTotal);
       }
 
       document.querySelectorAll('.p-btn-add, .p-btn-buy-now').forEach(btn => {
@@ -1578,7 +1578,7 @@
             shippingEl.textContent = 'شحن مجاني';
             shippingEl.style.color = '#16a34a';
           } else {
-            shippingEl.innerHTML = window.StoreCurrency ? window.StoreCurrency.format(shippingCost) : (new Intl.NumberFormat('en-EG').format(shippingCost) + ' ج.م');
+            shippingEl.innerHTML = (window.BirdCart && window.BirdCart.formatEGP) ? window.BirdCart.formatEGP(shippingCost) : shippingCost;
             shippingEl.style.color = '#334155';
           }
         }
@@ -1587,7 +1587,7 @@
       const grandTotal = productTotal + shippingCost;
       const totalEl = document.getElementById('qcTotalAmount');
       if (totalEl) {
-        totalEl.innerHTML = window.StoreCurrency ? window.StoreCurrency.format(grandTotal) : (new Intl.NumberFormat('en-EG').format(grandTotal) + ' ج.م');
+        totalEl.innerHTML = (window.BirdCart && window.BirdCart.formatEGP) ? window.BirdCart.formatEGP(grandTotal) : grandTotal;
       }
     };
 

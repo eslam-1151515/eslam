@@ -842,7 +842,7 @@ Route::prefix('admin')->group(function () {
                 'google_analytics_id'         => \App\Models\Setting::get('google_analytics_id', ''),
                 'facebook_page'               => \App\Models\Setting::get('facebook_page') ?: 'https://facebook.com',
                 'instagram_page'              => \App\Models\Setting::get('instagram_page') ?: 'https://instagram.com',
-                'currency'                    => app()->bound('store.currency') ? app('store.currency') : 'EGP',
+                'currency'                    => app(\App\Services\CurrencyService::class)->resolveActiveCurrency(request(), app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null),
                 'base_currency'               => (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class)->base_currency : 'EGP') ?? 'EGP',
                 'enabled_currencies'          => app(\App\Services\CurrencyService::class)->getTenantEnabledCurrencies(app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null),
                 'exchange_rates'              => app(\App\Services\CurrencyService::class)->getExchangeRates(app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null),

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import MerchantLayout from '@/Layouts/MerchantLayout';
 
 // ========================================================
@@ -83,7 +83,9 @@ function InteractiveChart({ labels, sales, orders, monthName }) {
 
     const gridLines = [0, 0.25, 0.5, 0.75, 1];
 
-    const formatCurrency = (val) => new Intl.NumberFormat('en-US', {maximumFractionDigits: 0}).format(Math.round(val)) + ' ج.م';
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
+    const formatCurrency = (val) => new Intl.NumberFormat('en-US', {maximumFractionDigits: 0}).format(Math.round(val)) + ' ' + currencySymbol;
     const formatNumber = (val) => new Intl.NumberFormat('en-US', {maximumFractionDigits: 0}).format(Math.round(val));
 
     return (
@@ -285,7 +287,9 @@ function InteractiveChart({ labels, sales, orders, monthName }) {
 // المكون الرئيسي لصفحة التقارير (ReportsIndex)
 // ========================================================
 export default function ReportsIndex({ chart, topProducts, governorates, payments, statuses, summary }) {
-    const formatCurrency = (val) => new Intl.NumberFormat('en-US', {maximumFractionDigits: 0}).format(Math.round(val)) + ' ج.م';
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
+    const formatCurrency = (val) => new Intl.NumberFormat('en-US', {maximumFractionDigits: 0}).format(Math.round(val)) + ' ' + currencySymbol;
     const formatNumber = (val) => new Intl.NumberFormat('en-US', {maximumFractionDigits: 0}).format(Math.round(val));
 
     return (

@@ -3,7 +3,8 @@ import MerchantLayout from '@/Layouts/MerchantLayout';
 import { Head, useForm, router, usePage } from '@inertiajs/react';
 
 export default function PaymentGatewaysIndex({ providers, savedGateways }) {
-    const { flash } = usePage().props;
+    const { flash, tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const [selectedProvider, setSelectedProvider] = useState(null);
     const [copiedWebhook, setCopiedWebhook] = useState(false);
 
@@ -775,7 +776,7 @@ export default function PaymentGatewaysIndex({ providers, savedGateways }) {
                                                     className="w-full px-2.5 py-1.5 border border-gray-300 rounded-xl text-xs font-bold bg-white focus:ring-2 focus:ring-emerald-500"
                                                 >
                                                     <option value="percent">نسبة مئوية (%)</option>
-                                                    <option value="fixed">قيمة ثابتة (ج.م)</option>
+                                                    <option value="fixed">قيمة ثابتة ({currencySymbol})</option>
                                                 </select>
                                             </div>
 

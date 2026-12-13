@@ -220,9 +220,7 @@ class StorefrontCartController extends Controller
     private function enrichSummary(array $summary, $tenant): array
     {
         $baseCurrency = $this->currencyService->normalizeCurrency($tenant?->base_currency);
-        $activeCurrency = app()->bound('store.currency')
-            ? app('store.currency')
-            : $this->currencyService->normalizeCurrency(session('store_currency') ?? $baseCurrency);
+        $activeCurrency = $this->currencyService->resolveActiveCurrency(request(), $tenant);
 
         $subtotal = $this->currencyService->convert((float) ($summary['subtotal'] ?? 0), $baseCurrency, $activeCurrency, $tenant);
         $discount = $this->currencyService->convert((float) ($summary['discount'] ?? 0), $baseCurrency, $activeCurrency, $tenant);

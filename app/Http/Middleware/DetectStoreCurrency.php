@@ -6,7 +6,6 @@ use App\Models\Tenant;
 use App\Services\CurrencyService;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\View;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -26,66 +25,7 @@ class DetectStoreCurrency
     public function handle(Request $request, Closure $next): Response
     {
         $tenant = $this->resolveTenant($request);
-        $baseCurrency = $this->currencyService->normalizeCurrency($tenant?->base_currency ?? CurrencyService::DEFAULT_CURRENCY);
-        $enabledCurrencies = $this->currencyService->getTenantEnabledCurrencies($tenant);
-        $autoDetect = $tenant ? (bool) ($tenant->auto_detect_currency ?? true) : true;
-
-        $selectedCurrency = null;
-        $shouldPersistCookie = false;
-
-        // 1. Explicit query override (?currency=SAR)
-        if ($request->filled('currency')) {
-            $requested = $this->currencyService->normalizeCurrency((string) $request->query('currency'), '');
-            if ($requested && in_array($requested, $enabledCurrencies, true)) {
-                $selectedCurrency = $requested;
-                $shouldPersistCookie = true;
-            }
-        }
-
-        // 2. Session preference
-        if (!$selectedCurrency && $request->hasSession()) {
-            $sessionCurr = $this->currencyService->normalizeCurrency((string) $request->session()->get(self::SESSION_KEY), '');
-            if ($sessionCurr && in_array($sessionCurr, $enabledCurrencies, true)) {
-                $selectedCurrency = $sessionCurr;
-            }
-        }
-
-        // 3. Cookie preference
-        if (!$selectedCurrency && $request->hasCookie(self::COOKIE_NAME)) {
-            $cookieCurr = $this->currencyService->normalizeCurrency((string) $request->cookie(self::COOKIE_NAME), '');
-            if ($cookieCurr && in_array($cookieCurr, $enabledCurrencies, true)) {
-                $selectedCurrency = $cookieCurr;
-            }
-        }
-
-        // 4. Geo-IP / Cloudflare country detection
-        if (!$selectedCurrency && $autoDetect) {
-            $country = strtoupper(trim((string) ($request->header('CF-IPCountry') ?: $request->header('X-Country') ?: '')));
-            if ($country !== '' && $country !== 'XX' && $country !== 'T1') {
-                $detected = match ($country) {
-                    'SA' => 'SAR',
-                    'EG' => 'EGP',
-                    default => 'USD',
-                };
-
-                if (in_array($detected, $enabledCurrencies, true)) {
-                    $selectedCurrency = $detected;
-                }
-            }
-        }
-
-        // 5. Fallback to store base currency
-        if (!$selectedCurrency) {
-            $selectedCurrency = $baseCurrency;
-        }
-
-        if ($request->hasSession()) {
-            $request->session()->put(self::SESSION_KEY, $selectedCurrency);
-        }
-
-        if ($shouldPersistCookie) {
-            Cookie::queue(self::COOKIE_NAME, $selectedCurrency, 60 * 24 * 30);
-        }
+        $selectedCurrency = $this->currencyService->resolveActiveCurrency($request, $tenant);
 
         config(['app.store_currency' => $selectedCurrency]);
         $request->attributes->set('store_currency', $selectedCurrency);
@@ -112,6 +52,37 @@ class DetectStoreCurrency
         $configTenant = config('tenant.current');
         if ($configTenant instanceof Tenant) {
             return $configTenant;
+        }
+
+        // Fallback: resolve directly from request host (custom_domain or subdomain slug)
+        $host = $request->getHost();
+        if ($host) {
+            $appUrl = config('app.url');
+            $baseHost = $appUrl ? parse_url($appUrl, PHP_URL_HOST) : null;
+
+            $subdomain = null;
+            if (!filter_var($host, FILTER_VALIDATE_IP) && $host !== 'localhost') {
+                $parts = explode('.', $host);
+                if (str_ends_with($host, '.localhost')) {
+                    if (count($parts) >= 3) {
+                        $subdomain = $parts[0];
+                    }
+                } elseif ($baseHost && str_ends_with($host, '.' . $baseHost)) {
+                    $subdomain = substr($host, 0, -strlen('.' . $baseHost));
+                } elseif (count($parts) > 2) {
+                    $subdomain = $parts[0];
+                }
+            }
+
+            $isSubdomainRequest = $subdomain && !in_array(strtolower($subdomain), ['www', 'app', 'admin'], true);
+
+            $tenant = Tenant::where('custom_domain', $host)
+                ->when($isSubdomainRequest, fn ($q) => $q->orWhere('slug', $subdomain))
+                ->first();
+
+            if ($tenant) {
+                return $tenant;
+            }
         }
 
         return null;

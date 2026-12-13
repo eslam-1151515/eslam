@@ -166,8 +166,10 @@ export default function AbandonedCartsIndex({ abandonedCarts, records, stats, st
         alert('تم نسخ رابط استعادة السلة السحري بنجاح!');
     };
 
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const formatCurrency = (val) => {
-        return `${Math.round(val || 0).toLocaleString()} ج.م`;
+        return `${Math.round(val || 0).toLocaleString()} ${currencySymbol}`;
     };
 
     const formatDate = (dateStr) => {

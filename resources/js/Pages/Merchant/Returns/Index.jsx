@@ -34,8 +34,10 @@ export default function ReturnsIndex({ returns, statusCounts, filters }) {
         );
     };
 
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const formatCurrency = (amount) => {
-        return Math.round(Number(amount)).toLocaleString('en-US') + ' ج.م';
+        return Math.round(Number(amount)).toLocaleString('en-US') + ' ' + currencySymbol;
     };
 
     return (

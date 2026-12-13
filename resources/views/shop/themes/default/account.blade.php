@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
@@ -634,7 +634,10 @@
         </div>
     </div>
 
-    <script>
+    @php $acctSym = app(\App\Services\CurrencyService::class)->getSymbol(app()->bound('store.currency') ? app('store.currency') : ($tenant->base_currency ?? 'EGP'), false); @endphp
+<script>
+        const __acctSym = @json($acctSym);
+        const __ordSym = (o) => (o && o.currency) ? ({SAR:'ر.س',USD:'$',EGP:'ج.م'}[o.currency] || o.currency) : __acctSym;
         var allOrders = [];
         var currentFilter = 'all';
         var ordersPage = 1;

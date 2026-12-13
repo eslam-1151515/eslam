@@ -77,6 +77,32 @@ class HandleInertiaRequests extends Middleware
 
         $storefrontUrl = $tenantSlug ? "{$scheme}://{$tenantSlug}.{$baseDomain}{$portSuffix}/shop/index.html" : '#';
 
+        $tenantCurrency = [
+            'base_currency'   => 'EGP',
+            'symbol'          => 'ج.م',
+            'name_ar'         => 'جنيه مصري',
+            'wallet_currency' => 'EGP',
+            'wallet_symbol'   => 'ج.م',
+        ];
+
+        if ($tenant) {
+            try {
+                $currencyService = app(\App\Services\CurrencyService::class);
+                $currencies = $currencyService->getSupportedCurrencies();
+                $base = $currencyService->normalizeCurrency($tenant->base_currency ?? 'EGP');
+                $wallet = $currencyService->normalizeCurrency($tenant->wallet_currency ?? 'EGP');
+                $tenantCurrency = [
+                    'base_currency'   => $base,
+                    'symbol'          => $currencies[$base]['symbol'] ?? $base,
+                    'name_ar'         => $currencies[$base]['name_ar'] ?? $base,
+                    'wallet_currency' => $wallet,
+                    'wallet_symbol'   => $currencies[$wallet]['symbol'] ?? $wallet,
+                ];
+            } catch (\Throwable $e) {
+                // Keep default fallback
+            }
+        }
+
         return array_merge(parent::share($request), [
             'auth' => [
                 'user' => $user ? [
@@ -88,9 +114,10 @@ class HandleInertiaRequests extends Middleware
                     'avatar'    => $user->avatar,
                 ] : null,
             ],
-            'storeName'     => $storeName,
-            'tenantSlug'    => $tenantSlug,
-            'storefrontUrl' => $storefrontUrl,
+            'storeName'      => $storeName,
+            'tenantSlug'     => $tenantSlug,
+            'storefrontUrl'  => $storefrontUrl,
+            'tenantCurrency' => $tenantCurrency,
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error'   => $request->session()->get('error'),

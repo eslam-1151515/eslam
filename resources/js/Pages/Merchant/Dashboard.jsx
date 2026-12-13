@@ -5,13 +5,15 @@ import { usePage, Link } from '@inertiajs/react';
 // ========================================================
 // Helpers
 // ========================================================
-const formatCurrency = (amount) =>
-    new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(amount || 0)) + ' ج.م';
+const formatCurrency = (amount, symbol = 'ج.م') =>
+    new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(amount || 0)) + ' ' + symbol;
 
 // ========================================================
 // Pending Receipts Alert Banner
 // ========================================================
 function PendingReceiptsAlert({ count, receipts }) {
+    const { tenantCurrency } = usePage().props;
+    const walletSymbol = tenantCurrency?.wallet_symbol || 'ج.م';
     const [expanded, setExpanded] = useState(false);
 
     if (!count || count === 0) return null;
@@ -84,7 +86,7 @@ function PendingReceiptsAlert({ count, receipts }) {
                                                 {typeLabel(r.type)}
                                             </span>
                                         </td>
-                                        <td className="py-2.5 font-bold text-gray-900">{formatCurrency(r.amount)}</td>
+                                        <td className="py-2.5 font-bold text-gray-900">{formatCurrency(r.amount, walletSymbol)}</td>
                                         <td className="py-2.5">{paymentMethodLabel(r.payment_method)}</td>
                                         <td className="py-2.5 font-mono text-gray-500">{r.payment_reference || '—'}</td>
                                         <td className="py-2.5 text-gray-500">
@@ -168,6 +170,8 @@ function StatusBadge({ statusKey, color, text }) {
 // Modern Revenue Chart
 // ========================================================
 function ModernRevenueChart({ labels, data }) {
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const total7Days = data ? data.reduce((acc, curr) => acc + (Number(curr) || 0), 0) : 0;
     const maxVal = data ? Math.max(...data, 1) : 1;
     const avgVal = Math.round(total7Days / (data?.length || 1));
@@ -195,7 +199,7 @@ function ModernRevenueChart({ labels, data }) {
                 </div>
                 <div className="flex items-center gap-2 bg-indigo-50/70 border border-indigo-100/80 px-3.5 py-1.5 rounded-xl self-start sm:self-auto">
                     <span className="text-xs text-indigo-700 font-medium">إجمالي الفترة:</span>
-                    <span className="text-sm font-extrabold text-indigo-900">{formatCurrency(total7Days)}</span>
+                    <span className="text-sm font-extrabold text-indigo-900">{formatCurrency(total7Days, currencySymbol)}</span>
                 </div>
             </div>
 
@@ -215,7 +219,7 @@ function ModernRevenueChart({ labels, data }) {
                                 {isHovered && (
                                     <div className="absolute -top-11 z-20 bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-xl whitespace-nowrap pointer-events-none">
                                         <div className="text-slate-300 font-normal text-[9px] text-center">{labels[i]}</div>
-                                        <div>{formatCurrency(numVal)}</div>
+                                        <div>{formatCurrency(numVal, currencySymbol)}</div>
                                     </div>
                                 )}
                                 <div className="w-full h-full flex items-end justify-center bg-gray-50/80 rounded-xl p-1">
@@ -242,11 +246,11 @@ function ModernRevenueChart({ labels, data }) {
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-50 text-xs">
                 <div className="bg-gray-50/70 rounded-xl p-2.5 flex items-center justify-between border border-gray-100">
                     <span className="text-gray-500 text-[11px]">المتوسط اليومي:</span>
-                    <span className="font-bold text-gray-800">{formatCurrency(avgVal)}</span>
+                    <span className="font-bold text-gray-800">{formatCurrency(avgVal, currencySymbol)}</span>
                 </div>
                 <div className="bg-gray-50/70 rounded-xl p-2.5 flex items-center justify-between border border-gray-100">
                     <span className="text-gray-500 text-[11px]">أعلى يوم مبيعات:</span>
-                    <span className="font-bold text-emerald-600">{formatCurrency(Math.max(...data, 0))}</span>
+                    <span className="font-bold text-emerald-600">{formatCurrency(Math.max(...data, 0), currencySymbol)}</span>
                 </div>
             </div>
         </div>
@@ -257,6 +261,8 @@ function ModernRevenueChart({ labels, data }) {
 // Quick Performance Report
 // ========================================================
 function QuickReport({ stats }) {
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const monthChange = stats.orders_change;
     const revenueChange = stats.revenue_change;
 
@@ -270,20 +276,20 @@ function QuickReport({ stats }) {
         },
         {
             label: 'إيرادات هذا الشهر',
-            value: formatCurrency(stats.current_month_revenue),
-            sub: `مقارنة بـ ${formatCurrency(stats.last_month_revenue)} الشهر الماضي`,
+            value: formatCurrency(stats.current_month_revenue, currencySymbol),
+            sub: `مقارنة بـ ${formatCurrency(stats.last_month_revenue, currencySymbol)} الشهر الماضي`,
             change: revenueChange,
             icon: '💰',
         },
         {
             label: 'أعلى يوم مبيعات (7 أيام)',
-            value: formatCurrency(stats.best_day_revenue),
+            value: formatCurrency(stats.best_day_revenue, currencySymbol),
             sub: stats.best_day_label ? `يوم ${stats.best_day_label}` : 'لا توجد مبيعات',
             icon: '🏆',
         },
         {
             label: 'متوسط قيمة الطلب',
-            value: formatCurrency(stats.avg_order_value),
+            value: formatCurrency(stats.avg_order_value, currencySymbol),
             sub: 'الطلبات المكتملة والمشحونة',
             icon: '📊',
         },
@@ -328,7 +334,9 @@ function QuickReport({ stats }) {
 // Main Dashboard Page
 // ========================================================
 export default function Dashboard({ stats, recentOrders, chart, pendingReceiptsCount, pendingReceiptsList, subscriptionInfo }) {
-    const { auth } = usePage().props;
+    const { auth, tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
+    const walletSymbol = tenantCurrency?.wallet_symbol || 'ج.م';
     const user = auth?.user;
     const [copied, setCopied] = useState(false);
 
@@ -455,7 +463,7 @@ export default function Dashboard({ stats, recentOrders, chart, pendingReceiptsC
                         <span className="block text-indigo-100 text-sm font-medium mb-1">رصيد المحفظة</span>
                         <div className="flex items-end justify-between gap-4">
                             <span className="text-2xl font-bold text-white leading-none">
-                                {formatCurrency(stats.wallet_balance || 0)}
+                                {formatCurrency(stats.wallet_balance || 0, walletSymbol)}
                             </span>
                             <Link
                                 href={route('merchant.wallet.index')}
@@ -512,7 +520,7 @@ export default function Dashboard({ stats, recentOrders, chart, pendingReceiptsC
                 />
                 <StatCard
                     title="إجمالي الإيرادات"
-                    value={formatCurrency(stats.total_revenue)}
+                    value={formatCurrency(stats.total_revenue, currencySymbol)}
                     subtitle="الطلبات المكتملة والمشحونة"
                     color="green"
                     change={stats.revenue_change}
@@ -651,7 +659,7 @@ export default function Dashboard({ stats, recentOrders, chart, pendingReceiptsC
                                             ) : <span className="text-gray-300">—</span>}
                                         </td>
                                         <td className="px-5 py-4 font-extrabold text-indigo-600">
-                                            {formatCurrency(order.total)}
+                                            {formatCurrency(order.total, order.currency ? (order.currency === 'SAR' ? 'ر.س' : (order.currency === 'USD' ? '$' : 'ج.م')) : currencySymbol)}
                                         </td>
                                         <td className="px-5 py-4">
                                             <StatusBadge statusKey={order.status} text={order.status_text} />

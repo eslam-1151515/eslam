@@ -52,8 +52,10 @@ export default function InventoryReport({ lowStockProducts, movements, allProduc
         return <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${t.color}`}>{t.label}</span>;
     };
 
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const formatCurrency = (value) => {
-        return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'EGP', maximumFractionDigits: 0 }).format(Math.round(value)).replace('EGP', 'ج.م');
+        return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(value)) + ' ' + currencySymbol;
     };
 
     const formatNumber = (value) => {

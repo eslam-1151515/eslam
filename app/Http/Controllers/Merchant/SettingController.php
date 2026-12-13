@@ -164,6 +164,11 @@ class SettingController extends Controller
             if ($request->filled('base_currency')) {
                 $baseCurrency = strtoupper((string) $request->input('base_currency'));
                 $tenantUpdates['base_currency'] = $baseCurrency;
+
+                // Clear any cached storefront currency in session/cookie so the new base_currency takes effect
+                $request->session()->forget(["store_currency_{$tenant->id}", 'store_currency']);
+                \Illuminate\Support\Facades\Cookie::queue(\Illuminate\Support\Facades\Cookie::forget("store_currency_{$tenant->id}"));
+                \Illuminate\Support\Facades\Cookie::queue(\Illuminate\Support\Facades\Cookie::forget('store_currency'));
             } else {
                 $baseCurrency = $tenant->base_currency ?? 'EGP';
             }
@@ -174,6 +179,12 @@ class SettingController extends Controller
                     array_unshift($enabled, $baseCurrency);
                 }
                 $tenantUpdates['enabled_currencies'] = $enabled;
+            } elseif ($request->filled('base_currency')) {
+                $existingEnabled = is_array($tenant->enabled_currencies) ? $tenant->enabled_currencies : [];
+                if (!empty($existingEnabled) && !in_array($baseCurrency, $existingEnabled, true)) {
+                    array_unshift($existingEnabled, $baseCurrency);
+                    $tenantUpdates['enabled_currencies'] = array_values(array_unique($existingEnabled));
+                }
             }
 
             if ($request->has('exchange_rates') && is_array($request->input('exchange_rates'))) {

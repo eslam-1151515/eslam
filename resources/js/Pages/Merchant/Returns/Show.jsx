@@ -3,13 +3,14 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import MerchantLayout from '@/Layouts/MerchantLayout';
 
 export default function ReturnShow({ returnRequest }) {
-    const { flash } = usePage().props;
+    const { flash, tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const [notes, setNotes] = useState(returnRequest.notes || '');
     const [actionType, setActionType] = useState(null); // 'approve', 'reject', 'complete'
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const formatCurrency = (amount) => {
-        return Math.round(Number(amount)).toLocaleString('en-US') + ' ج.م';
+        return Math.round(Number(amount)).toLocaleString('en-US') + ' ' + currencySymbol;
     };
 
     const statusConfig = {

@@ -19,9 +19,7 @@ class LandingPageController extends Controller
         $tenantId = $tenant ? $tenant->id : (session()->get('tenant_id') ?? config('tenant.id'));
         $currencyService = app(\App\Services\CurrencyService::class);
         $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
-        $activeCurrency = app()->bound('store.currency')
-            ? app('store.currency')
-            : $currencyService->normalizeCurrency(session('store_currency') ?? $baseCurrency);
+        $activeCurrency = $currencyService->resolveActiveCurrency($request, $tenant);
         $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
         $exchangeRates = $currencyService->getExchangeRates($tenant);
         $currenciesMeta = $currencyService->getSupportedCurrencies();
@@ -141,9 +139,7 @@ class LandingPageController extends Controller
         $tenantId = $tenant ? $tenant->id : (session()->get('tenant_id') ?? config('tenant.id'));
         $currencyService = app(\App\Services\CurrencyService::class);
         $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
-        $activeCurrency = app()->bound('store.currency')
-            ? app('store.currency')
-            : $currencyService->normalizeCurrency(session('store_currency') ?? $baseCurrency);
+        $activeCurrency = $currencyService->resolveActiveCurrency($request, $tenant);
         $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
         $exchangeRates = $currencyService->getExchangeRates($tenant);
         $currenciesMeta = $currencyService->getSupportedCurrencies();

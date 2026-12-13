@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
@@ -831,9 +831,9 @@
                                             <h4 class="product-title">{{ $product->name }}</h4>
                                             
                                             <div class="price-container">
-                                                <span class="new-price">{{ number_format($product->discounted_price ?? $product->price, 0) }} ج.م</span>
+                                                <span class="new-price">{!! app(\App\Services\CurrencyService::class)->format($product->getPriceInCurrency(app()->bound('store.currency') ? app('store.currency') : ($tenant->base_currency ?? 'EGP'), $tenant ?? null), app()->bound('store.currency') ? app('store.currency') : ($tenant->base_currency ?? 'EGP'), true) !!}</span>
                                                 @if(($product->discounted_price ?? $product->price) < $product->price)
-                                                    <span class="old-price">{{ number_format($product->price, 0) }} ج.م</span>
+                                                    <span class="old-price">{!! app(\App\Services\CurrencyService::class)->format($product->getPriceInCurrency(app()->bound('store.currency') ? app('store.currency') : ($tenant->base_currency ?? 'EGP'), $tenant ?? null), app()->bound('store.currency') ? app('store.currency') : ($tenant->base_currency ?? 'EGP'), true) !!}</span>
                                                 @endif
                                             </div>
 

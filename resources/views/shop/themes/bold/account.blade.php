@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+ï»¿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
@@ -526,7 +526,7 @@
                     <form onsubmit="updatePassword(event)" style="max-width: 480px;">
                         <div class="form-group">
                             <label class="form-label">???? ?????? ???????</label>
-                            <input type="password" id="current-password" class="form-input" required placeholder="••••••••">
+                            <input type="password" id="current-password" class="form-input" required placeholder="ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½">
                         </div>
                         <div class="form-group">
                             <label class="form-label">???? ?????? ???????</label>
@@ -534,7 +534,7 @@
                         </div>
                         <div class="form-group">
                             <label class="form-label">????? ???? ?????? ???????</label>
-                            <input type="password" id="new-password-confirmation" class="form-input" required minlength="8" placeholder="••••••••">
+                            <input type="password" id="new-password-confirmation" class="form-input" required minlength="8" placeholder="ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½">
                         </div>
                         <div style="margin-top: 1.5rem;">
                             <button type="submit" class="btn-primary">?? ????? ???? ??????</button>
@@ -624,7 +624,7 @@
             <form onsubmit="confirmDeleteAccount(event)">
                 <div class="form-group" style="text-align: right;">
                     <label class="form-label">???? ?????? ??????? ???????</label>
-                    <input type="password" id="delete-confirm-password" class="form-input" required placeholder="••••••••">
+                    <input type="password" id="delete-confirm-password" class="form-input" required placeholder="ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½">
                 </div>
                 <div style="display: flex; gap: 0.75rem; margin-top: 1.5rem;">
                     <button type="button" class="btn-outline" style="flex:1;" onclick="closeModal('delete-modal')">?????</button>
@@ -634,7 +634,10 @@
         </div>
     </div>
 
-    <script>
+    @php $acctSym = app(\App\Services\CurrencyService::class)->getSymbol(app()->bound('store.currency') ? app('store.currency') : ($tenant->base_currency ?? 'EGP'), false); @endphp
+<script>
+        const __acctSym = @json($acctSym);
+        const __ordSym = (o) => (o && o.currency) ? ({SAR:'Ø±.Ø³',USD:'$',EGP:'Ø¬.Ù…'}[o.currency] || o.currency) : __acctSym;
         var allOrders = [];
         var currentFilter = 'all';
         var ordersPage = 1;
@@ -737,7 +740,7 @@
                 var itemsPreview = '';
                 if (o.items && o.items.length > 0) {
                     itemsPreview = o.items.slice(0, 3).map(function(it) {
-                        return '<span style="background:#f1f5f9; padding:0.25rem 0.6rem; border-radius:8px; font-size:0.82rem; font-weight:700;">' + it.name + ' × ' + (it.quantity || it.qty || 1) + '</span>';
+                        return '<span style="background:#f1f5f9; padding:0.25rem 0.6rem; border-radius:8px; font-size:0.82rem; font-weight:700;">' + it.name + ' ï¿½ ' + (it.quantity || it.qty || 1) + '</span>';
                     }).join('');
                     if (o.items.length > 3) {
                         itemsPreview += '<span style="color:var(--text-muted); font-size:0.8rem; font-weight:700;">+' + (o.items.length - 3) + ' ????</span>';
@@ -806,7 +809,7 @@
                             '<img src="' + img + '" class="modal-item-img" onerror="this.src=\'/shop/placeholder.jpg\'">' +
                             '<div>' +
                                 '<div class="modal-item-name">' + it.name + '</div>' +
-                                '<div class="modal-item-meta">' + meta.join(' · ') + '</div>' +
+                                '<div class="modal-item-meta">' + meta.join(' ï¿½ ') + '</div>' +
                             '</div>' +
                         '</div>' +
                         '<div style="text-align:left;">' +
@@ -852,7 +855,7 @@
                             '<span class="address-title">?? ' + (a.title || '????? ???') + '</span>' +
                             (a.is_default ? '<span class="default-tag">? ?????????</span>' : '') +
                         '</div>' +
-                        '<p class="address-text">' + (a.address || '') + ' · <strong>' + (a.governorate || '') + '</strong></p>' +
+                        '<p class="address-text">' + (a.address || '') + ' ï¿½ <strong>' + (a.governorate || '') + '</strong></p>' +
                         '<p class="address-phone">?? ' + (a.phone || '') + '</p>' +
                     '</div>' +
                     '<div class="address-actions">' +

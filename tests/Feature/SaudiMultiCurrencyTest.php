@@ -20,6 +20,7 @@ use App\Services\TamaraService;
 use App\Services\TapPaymentService;
 use App\Services\ZatcaQrService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -378,5 +379,65 @@ class SaudiMultiCurrencyTest extends TestCase
         $this->assertTrue($aramexRes['success']);
         $this->assertSame('sandbox', $aramexRes['mode']);
         $this->assertStringStartsWith('ARXSA', $aramexRes['tracking_number']);
+    }
+
+    public function test_saudi_store_opened_from_egyptian_visitor_keeps_sar_and_injects_versioned_shared_js(): void
+    {
+        $tenant = Tenant::create([
+            'uuid' => (string) Str::uuid(),
+            'name' => 'Saudi Isolated Store',
+            'slug' => 'saudi-iso',
+            'email' => 'iso@saudi.test',
+            'country_code' => 'SA',
+            'base_currency' => 'SAR',
+            'wallet_currency' => 'USD',
+            'enabled_currencies' => null,
+            'auto_detect_currency' => true,
+            'is_active' => true,
+            'trial_ends_at' => now()->addMonth(),
+        ]);
+
+        // Empty enabled_currencies for SAR store must default to ['SAR', 'USD'] without EGP
+        $enabled = $this->currencyService->getTenantEnabledCurrencies($tenant);
+        $this->assertSame(['SAR', 'USD'], $enabled);
+        $this->assertNotContains('EGP', $enabled);
+
+        $response = $this->withHeaders(['CF-IPCountry' => 'EG'])
+            ->get('http://saudi-iso.fastorder.test/');
+
+        $response->assertStatus(200);
+        $html = $response->getContent();
+        $this->assertStringContainsString('"base_currency":"SAR"', $html);
+        $this->assertStringContainsString('"currency":"SAR"', $html);
+        $this->assertStringNotContainsString('"currency":"EGP"', $html);
+        $this->assertStringContainsString('shared.js?v=', $html);
+    }
+
+    public function test_no_hardcoded_egp_remains_in_storefront_themes_or_merchant_dashboard_views(): void
+    {
+        $themes = ['default', 'bold', 'modern', 'starter'];
+        $pages = ['product.html', 'cart.html', 'products.html', 'search.html', 'wishlist.html', 'tracking.html', 'order-success.html'];
+
+        foreach ($themes as $theme) {
+            foreach ($pages as $page) {
+                $path = resource_path("views/shop/themes/{$theme}/{$page}");
+                if (file_exists($path)) {
+                    $content = file_get_contents($path);
+                    // Strip legitimate JS fallback expressions when BirdCart is unavailable
+                    $cleaned = preg_replace('/window\.BirdCart\s*\?\s*window\.BirdCart\.formatEGP\([^)]+\)\s*:\s*\([^;]+ج\.م[^;]*\)/u', '', $content);
+                    $this->assertStringNotContainsString('ج.م', $cleaned, "Found hardcoded ج.م in {$theme}/{$page}");
+                }
+            }
+        }
+
+        foreach (['Dashboard.jsx', 'Products/Index.jsx'] as $jsx) {
+            $path = resource_path("js/Pages/Merchant/{$jsx}");
+            $this->assertFileExists($path);
+            $content = file_get_contents($path);
+            $this->assertStringContainsString('tenantCurrency', $content, "Merchant/{$jsx} should read tenantCurrency");
+            // Strip legitimate default/fallback expressions like `|| 'ج.م'`, `: 'ج.م'`, `= 'ج.م'`
+            $cleaned = preg_replace('/(\|\||:|=)\s*[\'"]ج\.م[\'"]/u', '', $content);
+            $this->assertStringNotContainsString('ج.م', $cleaned, "Found hardcoded ج.م in Merchant/{$jsx}");
+        }
     }
 }

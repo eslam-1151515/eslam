@@ -109,9 +109,7 @@ class StorefrontController extends Controller
 
         $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
         $currencyService = app(\App\Services\CurrencyService::class);
-        $activeCurrency = app()->bound('store.currency')
-            ? app('store.currency')
-            : $currencyService->normalizeCurrency(session('store_currency') ?? $tenant?->base_currency);
+        $activeCurrency = $currencyService->resolveActiveCurrency($request, $tenant);
         $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
         $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
         $exchangeRates = $currencyService->getExchangeRates($tenant);
@@ -1570,6 +1568,12 @@ HTML;
             $html .= "\n" . $autoCaptureScript;
         }
 
+        $sharedJsPath = public_path('shop/shared.js');
+        if (file_exists($sharedJsPath)) {
+            $sharedVer = filemtime($sharedJsPath);
+            $html = preg_replace('/\/shop\/shared\.js(\?v=[^"\'\s>]*)?/i', '/shop/shared.js?v=' . $sharedVer, $html);
+        }
+
         return response($html)->header('Content-Type', 'text/html');
     }
 
@@ -1675,11 +1679,13 @@ HTML;
             $requested = $currencyService->normalizeCurrency($tenant?->base_currency);
         }
 
+        $storageKey = $currencyService->getCurrencyStorageKey($tenant);
+
         if ($request->hasSession()) {
-            $request->session()->put(\App\Http\Middleware\DetectStoreCurrency::SESSION_KEY, $requested);
+            $request->session()->put($storageKey, $requested);
         }
         \Illuminate\Support\Facades\Cookie::queue(
-            \App\Http\Middleware\DetectStoreCurrency::COOKIE_NAME,
+            $storageKey,
             $requested,
             60 * 24 * 30
         );

@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+ï»¿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
@@ -812,7 +812,7 @@
                                     </div>
                                 </div>
                                 <div class="product-price-wrap">
-                                    <div class="product-qty">{{ number_format($item['price'], 0) }} × {{ $item['quantity'] }}</div>
+                                    <div class="product-qty">{{ number_format($item['price'], 0) }} ï¿½ {{ $item['quantity'] }}</div>
                                     <div class="product-total">{{ number_format($item['total'], 0) }} ?.?</div>
                                 </div>
                             </div>

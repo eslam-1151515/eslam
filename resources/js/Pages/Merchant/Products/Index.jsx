@@ -3,7 +3,8 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import MerchantLayout from '@/Layouts/MerchantLayout';
 
 export default function ProductsIndex({ products, categories, filters }) {
-    const { flash } = usePage().props;
+    const { flash, tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const [search, setSearch] = useState(filters?.q || '');
     const [categoryId, setCategoryId] = useState(filters?.category_id || '');
     const [deletingId, setDeletingId] = useState(null);
@@ -37,7 +38,11 @@ export default function ProductsIndex({ products, categories, filters }) {
 
     const formatPrice = (price) => {
         if (!price && price !== 0) return '-';
-        return Math.round(Number(price)).toLocaleString('en-US') + ' جنيه';
+        const num = Number(price);
+        const formatted = tenantCurrency?.base_currency === 'USD'
+            ? num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : Math.round(num).toLocaleString('en-US');
+        return `${formatted} ${currencySymbol}`;
     };
 
     return (

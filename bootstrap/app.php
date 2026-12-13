@@ -45,6 +45,20 @@ return Application::configure(basePath: dirname(__DIR__))
             'store.currency'   => \App\Http\Middleware\DetectStoreCurrency::class,
         ]);
 
+        // ضمان تشغيل تحديد المتجر قبل تحديد العملة بعد بدء الجلسة
+        $middleware->appendToPriorityList(
+            \Illuminate\Session\Middleware\StartSession::class,
+            \App\Http\Middleware\IdentifyTenant::class
+        );
+        $middleware->appendToPriorityList(
+            \App\Http\Middleware\IdentifyTenant::class,
+            \App\Http\Middleware\TenantMiddleware::class
+        );
+        $middleware->appendToPriorityList(
+            \App\Http\Middleware\TenantMiddleware::class,
+            \App\Http\Middleware\DetectStoreCurrency::class
+        );
+
         // استثناء مسارات الطلبات وإتمام الشراء العامة من CSRF لضمان عملها بسلاسة داخل متصفحات الموبايل والتطبيقات (FB/Instagram In-App Browser)
         $middleware->validateCsrfTokens(except: [
             '*/admin/logout',

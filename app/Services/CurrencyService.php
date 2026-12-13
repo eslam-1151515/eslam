@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\Product;
 use App\Models\Setting;
 use App\Models\Tenant;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cookie;
 
 class CurrencyService
 {
@@ -73,7 +75,11 @@ class CurrencyService
         $base = $tenant ? $this->normalizeCurrency($tenant->base_currency) : self::DEFAULT_CURRENCY;
 
         if (!$tenant || empty($tenant->enabled_currencies) || !is_array($tenant->enabled_currencies)) {
-            return array_values(array_unique([$base, 'SAR', 'USD', 'EGP']));
+            return match ($base) {
+                'SAR' => ['SAR', 'USD'],
+                'USD' => ['USD', 'SAR'],
+                default => ['EGP', 'SAR', 'USD'],
+            };
         }
 
         $enabled = array_values(array_filter(array_map(
@@ -86,6 +92,73 @@ class CurrencyService
         }
 
         return array_values(array_unique($enabled));
+    }
+
+    /**
+     * Get isolated session/cookie key for the given tenant (or platform).
+     */
+    public function getCurrencyStorageKey(?Tenant $tenant = null): string
+    {
+        return $tenant ? 'store_currency_' . $tenant->id : 'platform_currency';
+    }
+
+    /**
+     * Resolve the active visitor currency for a request/tenant with strict per-store isolation.
+     */
+    public function resolveActiveCurrency(Request $request, ?Tenant $tenant = null): string
+    {
+        $baseCurrency = $this->normalizeCurrency($tenant?->base_currency ?? self::DEFAULT_CURRENCY);
+        $enabledCurrencies = $this->getTenantEnabledCurrencies($tenant);
+        $autoDetect = $tenant ? (bool) ($tenant->auto_detect_currency ?? true) : true;
+        $storageKey = $this->getCurrencyStorageKey($tenant);
+
+        // 1. Explicit query override (?currency=SAR) — only this persists to session/cookie
+        if ($request->filled('currency')) {
+            $requested = $this->normalizeCurrency((string) $request->query('currency'), '');
+            if ($requested && in_array($requested, $enabledCurrencies, true)) {
+                if ($request->hasSession()) {
+                    $request->session()->put($storageKey, $requested);
+                }
+                Cookie::queue($storageKey, $requested, 60 * 24 * 30);
+
+                return $requested;
+            }
+        }
+
+        // 2. Isolated session preference for this specific store
+        if ($request->hasSession()) {
+            $sessionCurr = $this->normalizeCurrency((string) $request->session()->get($storageKey), '');
+            if ($sessionCurr && in_array($sessionCurr, $enabledCurrencies, true)) {
+                return $sessionCurr;
+            }
+        }
+
+        // 3. Isolated cookie preference for this specific store
+        if ($request->hasCookie($storageKey)) {
+            $cookieCurr = $this->normalizeCurrency((string) $request->cookie($storageKey), '');
+            if ($cookieCurr && in_array($cookieCurr, $enabledCurrencies, true)) {
+                return $cookieCurr;
+            }
+        }
+
+        // 4. Geo-IP / Cloudflare country detection (never saved to session)
+        if ($autoDetect) {
+            $country = strtoupper(trim((string) ($request->header('CF-IPCountry') ?: $request->header('X-Country') ?: '')));
+            if ($country !== '' && $country !== 'XX' && $country !== 'T1') {
+                $detected = match ($country) {
+                    'SA' => 'SAR',
+                    'EG' => 'EGP',
+                    default => 'USD',
+                };
+
+                if (in_array($detected, $enabledCurrencies, true)) {
+                    return $detected;
+                }
+            }
+        }
+
+        // 5. Fallback to store base currency (never saved to session)
+        return $baseCurrency;
     }
 
     /**

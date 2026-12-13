@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
@@ -764,15 +764,15 @@
                         <ul class="info-list">
                             <li class="info-item">
                                 <span class="info-label"><i class="fas fa-shopping-basket"></i> إجمالي المنتجات:</span>
-                                <span class="info-val">{{ number_format($trackingResult['subtotal'], 0) }} ج.م</span>
+                                <span class="info-val">{!! app(\App\Services\CurrencyService::class)->format((float)$trackingResult['subtotal'], $trackingResult['currency'] ?? ($tenant->base_currency ?? 'EGP'), true) !!}</span>
                             </li>
                             <li class="info-item">
                                 <span class="info-label"><i class="fas fa-shipping-fast"></i> تكلفة الشحن:</span>
-                                <span class="info-val">{{ $trackingResult['shipping_cost'] > 0 ? number_format($trackingResult['shipping_cost'], 0) . ' ج.م' : 'مجاني' }}</span>
+                                <span class="info-val">{{ $trackingResult['shipping_cost'] > 0 ? app(\App\Services\CurrencyService::class)->format((float)$trackingResult['shipping_cost'], $trackingResult['currency'] ?? ($tenant->base_currency ?? 'EGP'), false) : 'مجاني' }}</span>
                             </li>
                             <li class="info-item summary-total">
                                 <span class="info-label" style="color: var(--primary);"><i class="fas fa-calculator"></i> الإجمالي الكلي:</span>
-                                <span class="info-val">{{ number_format($trackingResult['total'], 0) }} ج.م</span>
+                                <span class="info-val">{!! app(\App\Services\CurrencyService::class)->format((float)$trackingResult['total'], $trackingResult['currency'] ?? ($tenant->base_currency ?? 'EGP'), true) !!}</span>
                             </li>
                         </ul>
                     </div>
@@ -812,7 +812,7 @@
                                 </div>
                                 <div class="product-price-wrap">
                                     <div class="product-qty">{{ number_format($item['price'], 0) }} × {{ $item['quantity'] }}</div>
-                                    <div class="product-total">{{ number_format($item['total'], 0) }} ج.م</div>
+                                    <div class="product-total">{!! app(\App\Services\CurrencyService::class)->format((float)$item['total'], $trackingResult['currency'] ?? ($tenant->base_currency ?? 'EGP'), true) !!}</div>
                                 </div>
                             </div>
                             @endforeach

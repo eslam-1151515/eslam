@@ -39,7 +39,7 @@ const Modal = ({ title, onClose, children }) => (
 );
 
 /* ===== Shared form body (Moved Outside) ===== */
-const GovForm = ({ data, setData, errors, processing, onSubmit, onClose, submitLabel }) => (
+const GovForm = ({ data, setData, errors, processing, onSubmit, onClose, submitLabel, currencySymbol = 'ج.م' }) => (
     <form onSubmit={onSubmit} className="p-4 space-y-4">
         {/* Name */}
         <div>
@@ -57,7 +57,7 @@ const GovForm = ({ data, setData, errors, processing, onSubmit, onClose, submitL
 
         {/* Price */}
         <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1">سعر الشحن (جنيه)</label>
+            <label className="block text-sm font-semibold text-gray-700 mb-1">سعر الشحن ({currencySymbol})</label>
             <input
                 type="number"
                 value={data.price}
@@ -102,6 +102,8 @@ const GovForm = ({ data, setData, errors, processing, onSubmit, onClose, submitL
 export default function ShippingIndex({ governorates }) {
     const { flash } = usePage().props;
 
+    const { tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const [editingGov, setEditingGov]       = useState(null);
     const [showEditModal, setShowEditModal] = useState(false);
     const [showAddModal, setShowAddModal]   = useState(false);
@@ -233,7 +235,7 @@ export default function ShippingIndex({ governorates }) {
 
                                             {/* Price */}
                                             <td className="py-3 px-3">
-                                                <div className="text-gray-900 text-sm">{Math.round(gov.price)} جنيه</div>
+                                                <div className="text-gray-900 text-sm">{Math.round(gov.price)} {currencySymbol}</div>
                                             </td>
 
                                             {/* Status text */}
@@ -295,6 +297,7 @@ export default function ShippingIndex({ governorates }) {
             {showEditModal && (
                 <Modal title={`تعديل شحن ${editingGov?.name}`} onClose={() => setShowEditModal(false)}>
                     <GovForm
+                        currencySymbol={currencySymbol}
                         data={editData}
                         setData={setEditData}
                         errors={editErrors}
@@ -310,6 +313,7 @@ export default function ShippingIndex({ governorates }) {
             {showAddModal && (
                 <Modal title="إضافة محافظة جديدة" onClose={() => setShowAddModal(false)}>
                     <GovForm
+                        currencySymbol={currencySymbol}
                         data={addData}
                         setData={setAddData}
                         errors={addErrors}

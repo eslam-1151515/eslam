@@ -3,7 +3,8 @@ import { Head, useForm, router, usePage } from '@inertiajs/react';
 import MerchantLayout from '@/Layouts/MerchantLayout';
 
 export default function CouponsIndex({ coupons, stats, filters }) {
-    const { flash } = usePage().props;
+    const { flash, tenantCurrency } = usePage().props;
+    const currencySymbol = tenantCurrency?.symbol || 'ج.م';
     const [search, setSearch] = useState(filters?.q || '');
     const [editingCoupon, setEditingCoupon] = useState(null);
     const [showFormModal, setShowFormModal] = useState(false);
@@ -244,12 +245,12 @@ export default function CouponsIndex({ coupons, stats, filters }) {
 
                                             {/* Value */}
                                             <td className="px-6 py-4 font-semibold text-gray-900">
-                                                {coupon.type === 'percentage' ? `${coupon.value}%` : `${Math.round(coupon.value)} ج.م`}
+                                                {coupon.type === 'percentage' ? `${coupon.value}%` : `${Math.round(coupon.value)} ${currencySymbol}`}
                                             </td>
 
                                             {/* Min Order Value */}
                                             <td className="px-6 py-4 text-gray-600">
-                                                {coupon.min_order_value ? `${Math.round(coupon.min_order_value)} ج.م` : '-'}
+                                                {coupon.min_order_value ? `${Math.round(coupon.min_order_value)} ${currencySymbol}` : '-'}
                                             </td>
 
                                             {/* Uses */}
@@ -390,7 +391,7 @@ export default function CouponsIndex({ coupons, stats, filters }) {
                                         className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent bg-white"
                                     >
                                         <option value="percentage">نسبة مئوية (%)</option>
-                                        <option value="fixed">مبلغ ثابت (ج.م)</option>
+                                        <option value="fixed">مبلغ ثابت ({currencySymbol})</option>
                                     </select>
                                     {errors.type && <p className="text-xs text-red-600 mt-1">{errors.type}</p>}
                                 </div>
@@ -414,7 +415,7 @@ export default function CouponsIndex({ coupons, stats, filters }) {
                                             }`}
                                         />
                                         <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-gray-400 font-medium">
-                                            {data.type === 'percentage' ? '%' : 'ج.م'}
+                                            {data.type === 'percentage' ? '%' : currencySymbol}
                                         </span>
                                     </div>
                                     {errors.value && <p className="text-xs text-red-600 mt-1">{errors.value}</p>}
@@ -432,7 +433,7 @@ export default function CouponsIndex({ coupons, stats, filters }) {
                                             className="w-full pr-3.5 pl-10 py-2 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                                         />
                                         <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-gray-400 font-medium">
-                                            ج.م
+                                            {currencySymbol}
                                         </span>
                                     </div>
                                     {errors.min_order_value && <p className="text-xs text-red-600 mt-1">{errors.min_order_value}</p>}
