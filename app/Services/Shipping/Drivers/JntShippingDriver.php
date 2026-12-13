@@ -396,9 +396,10 @@ class JntShippingDriver implements ShippingProviderInterface
                             continue;
                         }
                         $scanType = (string) ($item['scanType'] ?? $item['scanTypeCode'] ?? 'UPDATE');
+                        $scanTypeCode = $item['scanTypeCode'] ?? null;
                         $desc = (string) ($item['desc'] ?? $item['remark'] ?? '');
                         $events[] = [
-                            'status'      => static::mapScanToStatus($scanType, $desc),
+                            'status'      => static::mapScanToStatus($scanType, $desc, $scanTypeCode),
                             'raw_status'  => $scanType,
                             'time'        => $item['scanTime'] ?? now()->toIso8601String(),
                             'description' => $desc,
@@ -466,8 +467,9 @@ class JntShippingDriver implements ShippingProviderInterface
         if (!empty($details) && is_array($details[0])) {
             $latest = $details[0];
             $scanType = (string) ($latest['scanType'] ?? $latest['scanTypeCode'] ?? $latest['status'] ?? '');
+            $scanTypeCode = $latest['scanTypeCode'] ?? null;
             $desc = (string) ($latest['desc'] ?? $latest['remark'] ?? '');
-            return static::mapScanToStatus($scanType, $desc);
+            return static::mapScanToStatus($scanType, $desc, $scanTypeCode);
         }
 
         $fallbackStatus = (string) ($traceNode['transitStatus'] ?? $traceNode['status'] ?? $traceNode['orderStatus'] ?? '');
@@ -479,77 +481,93 @@ class JntShippingDriver implements ShippingProviderInterface
     }
 
     /**
-     * Map J&T scanType / description to normalized OrderSaif shipment status:
+     * Map J&T scanType / scanTypeCode / description to normalized OrderSaif shipment status:
      * created | picked_up | in_transit | delivered | returned | cancelled
      */
-    public static function mapScanToStatus(?string $scanType, ?string $description = ''): string
+    public static function mapScanToStatus(?string $scanType, ?string $description = '', int|string|null $scanTypeCode = null): string
     {
-        $scan = mb_strtolower(trim((string) $scanType));
-        $desc = mb_strtolower(trim((string) $description));
-        $combined = trim($scan . ' ' . $desc);
-
-        if ($combined === '') {
-            return 'in_transit';
-        }
-
-        // 1. Check returned/RTS first because J&T uses "Return Sign" / "退回签收" which includes "Sign"
-        $returnNeedles = [
-            'return', 'returned', 'return sign', 'return_sign', 'rts',
-            '退回', '退件', '退签', '退回签收',
-            'مرتجع', 'تم الإرجاع', 'إرجاع', 'ارتجاع',
-        ];
-        foreach ($returnNeedles as $needle) {
-            if (str_contains($combined, $needle)) {
+        if ($scanTypeCode !== null && $scanTypeCode !== '') {
+            $codeInt = is_numeric($scanTypeCode) ? (int) $scanTypeCode : null;
+            if ($codeInt === 100) {
+                return 'delivered';
+            }
+            if (in_array($codeInt, [111, 172], true)) {
                 return 'returned';
+            }
+            if ($codeInt === 10) {
+                return 'picked_up';
+            }
+            if (in_array($codeInt, [50, 92, 94, 110, 120], true)) {
+                return 'in_transit';
             }
         }
 
-        // 2. Check cancelled
+        $scan = mb_strtolower(trim((string) $scanType));
+        $desc = mb_strtolower(trim((string) $description));
+
+        $returnNeedles = [
+            'return', 'returned', 'return sign', 'return_sign', 'rts',
+            '退回', '退件', '退签', '退回签收', '退件扫描',
+            'مرتجع', 'تم الإرجاع', 'إرجاع', 'ارتجاع',
+        ];
         $cancelNeedles = [
             'cancel', 'cancelled', 'canceled', 'void',
             '取消', '订单取消',
             'ملغي', 'إلغاء', 'الغاء',
         ];
-        foreach ($cancelNeedles as $needle) {
-            if (str_contains($combined, $needle)) {
-                return 'cancelled';
-            }
-        }
-
-        // 3. Guard against failed/attempted delivery descriptions so "not delivered" isn't marked delivered
-        $failedDeliveryNeedles = [
+        $abnormalNeedles = [
+            'abnormal', 'left over', 'detention', 'fail to receive',
             'not delivered', 'undelivered', 'delivery failed', 'failed delivery',
-            'unsuccessful', 'reschedule', 'problem', 'exception', 'refused', 'unreachable',
-            '异常', '问题件', '疑难件', '派件失败', '未妥投',
+            'unsuccessful', 'reschedule', 'refused', 'unreachable',
+            '问题件', '疑难件', '留仓', '派件失败', '未妥投',
             'لم يتم التسليم', 'تعذر التسليم', 'فشل التوصيل', 'فشل التسليم', 'رفض الاستلام', 'تأجيل', 'لا يرد',
         ];
-        foreach ($failedDeliveryNeedles as $needle) {
-            if (str_contains($combined, $needle)) {
-                return 'in_transit';
-            }
-        }
-
-        // 4. Delivered / Signed
         $deliveredNeedles = [
-            'delivered', 'pod', 'sign', 'signed',
+            'signing scan', 'delivered', 'completed the delivery', 'pod', 'sign', 'signed',
             '快件签收', '签收', '客户签收', '本人签收',
             'تم التسليم', 'تم التوصيل', 'تم التوقيع', 'تسليم العميل', 'سلم للعميل',
         ];
-        foreach ($deliveredNeedles as $needle) {
-            if (str_contains($combined, $needle)) {
-                return 'delivered';
-            }
-        }
-
-        // 5. Picked up
         $pickupNeedles = [
-            'pick up', 'pickup', 'picked up', 'picked_up', 'collect',
+            'pickup scan', 'pick up', 'pickup', 'picked up', 'picked_up', 'collect',
             '揽收', '快件揽收',
             'تم الاستلام من المرسل', 'تم استلام الشحنة',
         ];
-        foreach ($pickupNeedles as $needle) {
-            if (str_contains($combined, $needle)) {
-                return 'picked_up';
+
+        // 1. Evaluate explicit scanType first so boilerplate text in desc (like "If there is any problem or complaint") never overrides it
+        if ($scan !== '') {
+            foreach ($returnNeedles as $needle) {
+                if (str_contains($scan, $needle)) return 'returned';
+            }
+            foreach ($cancelNeedles as $needle) {
+                if (str_contains($scan, $needle)) return 'cancelled';
+            }
+            foreach ($abnormalNeedles as $needle) {
+                if (str_contains($scan, $needle)) return 'in_transit';
+            }
+            foreach ($deliveredNeedles as $needle) {
+                if (str_contains($scan, $needle)) return 'delivered';
+            }
+            foreach ($pickupNeedles as $needle) {
+                if (str_contains($scan, $needle)) return 'picked_up';
+            }
+        }
+
+        // 2. Fallback to description matching when scanType is generic or absent
+        if ($desc !== '') {
+            foreach ($returnNeedles as $needle) {
+                if (str_contains($desc, $needle)) return 'returned';
+            }
+            foreach ($cancelNeedles as $needle) {
+                if (str_contains($desc, $needle)) return 'cancelled';
+            }
+            foreach ($abnormalNeedles as $needle) {
+                if (str_contains($desc, $needle)) return 'in_transit';
+            }
+            foreach ($deliveredNeedles as $needle) {
+                if (str_contains($desc, $needle)) return 'delivered';
+            }
+            foreach ($pickupNeedles as $needle) {
+                if (str_contains($desc, $needle)) return 'picked_up';
             }
         }
 

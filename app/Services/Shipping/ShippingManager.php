@@ -160,7 +160,7 @@ class ShippingManager
      *
      * @return array{checked: int, updated: int, delivered: int}
      */
-    public function syncActiveShipments(?int $tenantId = null, ?string $provider = null, int $limit = 200, int $days = 45): array
+    public function syncActiveShipments(?int $tenantId = null, ?string $provider = null, int $limit = 500, int $days = 60): array
     {
         $query = Shipment::withoutGlobalScopes()
             ->whereNotNull('tracking_number')

@@ -98,15 +98,17 @@ class JntTrackingAndWebhookTest extends TestCase
     public function test_jnt_scan_status_mapping_handles_delivered_returned_and_failed_attempts(): void
     {
         $this->assertEquals('delivered', JntShippingDriver::mapScanToStatus('Sign', 'Delivered successfully'));
+        $this->assertEquals('delivered', JntShippingDriver::mapScanToStatus('Signing scan', '【المعادي】【CA-AL Maadi BR】J&T courier completed the delivery.Received by【At the Bank】， If there is any problem or complaint, please dial branch‘s phone number：01033573900', 100));
         $this->assertEquals('delivered', JntShippingDriver::mapScanToStatus('快件签收', '客户已签收'));
         $this->assertEquals('delivered', JntShippingDriver::mapScanToStatus('تم التسليم', 'تم التوقيع من المستلم'));
-        $this->assertEquals('returned', JntShippingDriver::mapScanToStatus('Return Sign', '退回签收'));
+        $this->assertEquals('returned', JntShippingDriver::mapScanToStatus('Return Sign', '退回签收', 111));
+        $this->assertEquals('returned', JntShippingDriver::mapScanToStatus('Returned parcel scan', 'Return Scaned', 172));
         $this->assertEquals('returned', JntShippingDriver::mapScanToStatus('مرتجع', 'Returned to sender'));
         $this->assertEquals('cancelled', JntShippingDriver::mapScanToStatus('Cancel', 'Order cancelled'));
-        $this->assertEquals('in_transit', JntShippingDriver::mapScanToStatus('Problem', 'Not delivered - customer unreachable'));
+        $this->assertEquals('in_transit', JntShippingDriver::mapScanToStatus('Abnormal parcels scan', 'Fail to Receive，In case of doubt, please contact the J&T courier', 110));
         $this->assertEquals('in_transit', JntShippingDriver::mapScanToStatus('تعذر التسليم', 'لم يتم التسليم - لا يرد'));
-        $this->assertEquals('picked_up', JntShippingDriver::mapScanToStatus('Pick up', 'Picked up by courier'));
-        $this->assertEquals('in_transit', JntShippingDriver::mapScanToStatus('Deliver', 'Out for delivery'));
+        $this->assertEquals('picked_up', JntShippingDriver::mapScanToStatus('Pickup scan', 'picked up the shipment. If there is any problem or complaint', 10));
+        $this->assertEquals('in_transit', JntShippingDriver::mapScanToStatus('Delivery scan', 'is delivering the shipment. If there is any problem or complaint', 94));
     }
 
     public function test_jnt_driver_track_batch_sorts_events_chronologically_and_detects_delivered(): void

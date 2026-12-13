@@ -218,9 +218,10 @@ class JntWebhookController extends Controller
         }
 
         $scanType = (string) ($node['scanType'] ?? $node['scanTypeCode'] ?? $node['transitStatus'] ?? $node['status'] ?? '');
+        $scanTypeCode = $node['scanTypeCode'] ?? null;
         $desc = (string) ($node['desc'] ?? $node['remark'] ?? $node['description'] ?? '');
 
-        return JntShippingDriver::mapScanToStatus($scanType, $desc);
+        return JntShippingDriver::mapScanToStatus($scanType, $desc, $scanTypeCode);
     }
 
     /**
@@ -232,9 +233,10 @@ class JntWebhookController extends Controller
             $sorted = JntShippingDriver::sortDetailsNewestFirst($node['details']);
             return array_map(function ($item) {
                 $scanType = (string) ($item['scanType'] ?? $item['scanTypeCode'] ?? 'UPDATE');
+                $scanTypeCode = $item['scanTypeCode'] ?? null;
                 $desc = (string) ($item['desc'] ?? $item['remark'] ?? '');
                 return [
-                    'status'      => JntShippingDriver::mapScanToStatus($scanType, $desc),
+                    'status'      => JntShippingDriver::mapScanToStatus($scanType, $desc, $scanTypeCode),
                     'raw_status'  => $scanType,
                     'time'        => $item['scanTime'] ?? now()->toIso8601String(),
                     'description' => $desc,
@@ -244,10 +246,11 @@ class JntWebhookController extends Controller
         }
 
         $scanType = (string) ($node['scanType'] ?? $node['scanTypeCode'] ?? $node['status'] ?? 'UPDATE');
+        $scanTypeCode = $node['scanTypeCode'] ?? null;
         $desc = (string) ($node['desc'] ?? $node['remark'] ?? '');
 
         return [[
-            'status'      => JntShippingDriver::mapScanToStatus($scanType, $desc),
+            'status'      => JntShippingDriver::mapScanToStatus($scanType, $desc, $scanTypeCode),
             'raw_status'  => $scanType,
             'time'        => $node['scanTime'] ?? now()->toIso8601String(),
             'description' => $desc,

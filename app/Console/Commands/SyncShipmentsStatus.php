@@ -15,8 +15,8 @@ class SyncShipmentsStatus extends Command
     protected $signature = 'shipments:sync-status
                             {--tenant= : معرف المتجر المحدد فقط}
                             {--provider= : شركة الشحن المحددة مثل jnt}
-                            {--limit=200 : أقصى عدد شحنات في الدورة الواحدة}
-                            {--days=45 : مزامنة الشحنات المنشأة خلال آخر X يوم}';
+                            {--limit=500 : أقصى عدد شحنات في الدورة الواحدة}
+                            {--days=60 : مزامنة الشحنات المنشأة خلال آخر X يوم}';
 
     /**
      * The console command description.
