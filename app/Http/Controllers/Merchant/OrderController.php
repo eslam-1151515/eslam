@@ -389,6 +389,8 @@ class OrderController extends Controller
                 ->exists();
         }
 
+        $order->load('shipment');
+
         $format12h = function ($date) {
             if (!$date) return null;
             $c = \Carbon\Carbon::parse($date);
@@ -428,6 +430,15 @@ class OrderController extends Controller
                 'whatsapp_charge_amount' => $order->whatsapp_charge_amount,
                 'whatsapp_replies'     => is_array($order->whatsapp_replies) ? $order->whatsapp_replies : (json_decode($order->whatsapp_replies ?? '[]', true) ?: []),
                 'created_at'           => $format12h($order->created_at),
+                'shipment'             => $order->shipment ? [
+                    'id'              => $order->shipment->id,
+                    'provider'        => $order->shipment->provider,
+                    'tracking_number' => $order->shipment->tracking_number,
+                    'airway_bill_url' => $order->shipment->airway_bill_url,
+                    'status'          => $order->shipment->status,
+                    'events'          => $order->shipment->raw_response['latest_tracking']['events'] ?? [],
+                    'synced_at'       => $format12h($order->shipment->raw_response['latest_tracking']['synced_at'] ?? null),
+                ] : null,
             ],
             'duplicate_orders'         => $duplicateOrders,
             'productsList'             => $productsList,

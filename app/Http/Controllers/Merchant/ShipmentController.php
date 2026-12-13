@@ -35,21 +35,54 @@ class ShipmentController extends Controller
     }
 
     /**
-     * Get live tracking info for a shipment.
+     * Get live tracking info for a shipment and sync its status to the order.
      */
     public function track(Shipment $shipment): JsonResponse
     {
         $shippingManager = new ShippingManager();
-        $driver = $shippingManager->driver($shipment->provider);
+        $result = $shippingManager->syncShipment($shipment);
 
-        $gateway = \App\Models\ShippingGateway::where('provider', $shipment->provider)->first();
-        if (!$gateway) {
-            $gateway = new \App\Models\ShippingGateway(['credentials' => ['api_key' => 'test_mode']]);
+        return response()->json([
+            'tracking_number' => $shipment->tracking_number,
+            'status'          => $result['shipment_status'],
+            'shipment_status' => $result['shipment_status'],
+            'order_status'    => $result['order_status'],
+            'updated'         => $result['updated'],
+            'events'          => $result['tracking']['events'] ?? [],
+        ]);
+    }
+
+    /**
+     * Sync all active shipments for the current tenant from shipping carriers.
+     */
+    public function syncAll(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenantId = session()->get('tenant_id') ?? config('tenant.id');
+        if (!$tenantId) {
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => 'تعذر تحديد المتجر الحالي.'], 422);
+            }
+            return redirect()->back()->with('error', 'تعذر تحديد المتجر الحالي.');
         }
 
-        $trackingData = $driver->trackShipment($shipment->tracking_number, $gateway);
+        $shippingManager = new ShippingManager();
+        $summary = $shippingManager->syncActiveShipments((int) $tenantId);
 
-        return response()->json($trackingData);
+        $message = $summary['updated'] > 0
+            ? "تم فحص {$summary['checked']} شحنة وتحديث {$summary['updated']} طلب (تم تسليم {$summary['delivered']}) ✓"
+            : "تم فحص {$summary['checked']} شحنة — كافة الحالات محدثة بالفعل ✓";
+
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success'       => true,
+                'checked_count' => $summary['checked'],
+                'updated_count' => $summary['updated'],
+                'delivered_count' => $summary['delivered'],
+                'message'       => $message,
+            ]);
+        }
+
+        return redirect()->back()->with('success', $message);
     }
 
     /**

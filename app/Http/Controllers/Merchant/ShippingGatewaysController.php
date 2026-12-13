@@ -92,8 +92,9 @@ class ShippingGatewaysController extends Controller
         ];
 
         return Inertia::render('Merchant/ShippingGateways/Index', [
-            'providers'    => $providers,
-            'autoDispatch' => $autoDispatch,
+            'providers'       => $providers,
+            'autoDispatch'    => $autoDispatch,
+            'jntWebhookUrl'   => route('api.webhooks.jnt'),
         ]);
     }
 

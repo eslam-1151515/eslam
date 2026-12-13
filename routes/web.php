@@ -322,6 +322,7 @@ Route::prefix('admin')->group(function () {
             // Shipment actions for orders
             Route::post('/orders/{order}/shipment', [\App\Http\Controllers\Merchant\ShipmentController::class, 'store'])->name('merchant.orders.shipment.store');
             Route::get('/shipments/{shipment}/track', [\App\Http\Controllers\Merchant\ShipmentController::class, 'track'])->name('merchant.shipments.track');
+            Route::post('/shipments/sync', [\App\Http\Controllers\Merchant\ShipmentController::class, 'syncAll'])->name('merchant.shipments.sync');
             Route::post('/shipments/{shipment}/cancel', [\App\Http\Controllers\Merchant\ShipmentController::class, 'cancel'])->name('merchant.shipments.cancel');
 
             // Payment Gateways management

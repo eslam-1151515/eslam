@@ -9,6 +9,47 @@ export default function OrderShow({ order, productsList = [], governoratesList =
     const [isBlacklistLoading, setIsBlacklistLoading] = useState(false);
     const [previewMedia, setPreviewMedia] = useState(null);
     const [selectedNewProduct, setSelectedNewProduct] = useState('');
+    const [isTrackingShipment, setIsTrackingShipment] = useState(false);
+    const [trackingEvents, setTrackingEvents] = useState(order.shipment?.events || []);
+    const [trackingMessage, setTrackingMessage] = useState('');
+
+    const shipmentStatusLabels = {
+        created:    { text: 'تم إنشاء البوليصة', cls: 'bg-blue-100 text-blue-800 border-blue-200' },
+        picked_up:  { text: 'تم الاستلام من التاجر', cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
+        in_transit: { text: 'في الطريق للعميل', cls: 'bg-purple-100 text-purple-800 border-purple-200' },
+        delivered:  { text: 'تم التسليم بنجاح ✓', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+        returned:   { text: 'مرتجع من شركة الشحن', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
+        cancelled:  { text: 'ملغاة لدى شركة الشحن', cls: 'bg-red-100 text-red-800 border-red-200' },
+    };
+
+    const handleSyncSingleShipment = async () => {
+        if (!order.shipment?.id || isTrackingShipment) return;
+        setIsTrackingShipment(true);
+        setTrackingMessage('');
+        try {
+            const res = await fetch(`/admin/shipments/${order.shipment.id}/track`, {
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data.events)) {
+                    setTrackingEvents(data.events);
+                }
+                const label = shipmentStatusLabels[data.shipment_status]?.text || data.shipment_status;
+                setTrackingMessage(data.updated ? `تم تحديث الحالة: ${label}` : `الحالة الحالية: ${label}`);
+                router.reload({ only: ['order'], preserveScroll: true });
+            } else {
+                setTrackingMessage('تعذر جلب التحديث من شركة الشحن حالياً.');
+            }
+        } catch (e) {
+            setTrackingMessage('حدث خطأ أثناء الاتصال بشركة الشحن.');
+        } finally {
+            setIsTrackingShipment(false);
+        }
+    };
 
     const [editForm, setEditForm] = useState({
         customer_name: order.customer_name || '',
@@ -866,7 +907,7 @@ ${totalsBlock}${shippingBlock}`;
                             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                                 <h3 className="font-bold text-gray-900 flex items-center gap-2 text-sm">
                                     <span>🚚</span>
-                                    <span>إرسال الشحنة لشركة الشحن وتوليد البوليسة</span>
+                                    <span>{order.shipment ? 'بيانات الشحنة والتتبع المباشر' : 'إرسال الشحنة لشركة الشحن وتوليد البوليسة'}</span>
                                 </h3>
                                 <Link
                                     href="/admin/shipping-gateways"
@@ -875,6 +916,75 @@ ${totalsBlock}${shippingBlock}`;
                                     <span>إعدادات شركات الشحن ⚙️</span>
                                 </Link>
                             </div>
+
+                            {order.shipment && (
+                                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <div className="space-y-1">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="text-xs font-extrabold text-gray-900 uppercase">
+                                                    {order.shipment.provider === 'jnt' ? '⚡ J&T Express' : order.shipment.provider}
+                                                </span>
+                                                <span className="font-mono text-xs font-bold bg-white px-2.5 py-0.5 rounded-lg border border-gray-200 text-indigo-700 select-all" dir="ltr">
+                                                    {order.shipment.tracking_number}
+                                                </span>
+                                                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${shipmentStatusLabels[order.shipment.status]?.cls || 'bg-gray-100 text-gray-700 border-gray-200'}`}>
+                                                    {shipmentStatusLabels[order.shipment.status]?.text || order.shipment.status}
+                                                </span>
+                                            </div>
+                                            {order.shipment.synced_at && (
+                                                <p className="text-[11px] text-gray-500">
+                                                    آخر تحديث من شركة الشحن: {order.shipment.synced_at}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <button
+                                                type="button"
+                                                onClick={handleSyncSingleShipment}
+                                                disabled={isTrackingShipment}
+                                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs disabled:opacity-60 cursor-pointer flex items-center gap-1.5"
+                                            >
+                                                <span>{isTrackingShipment ? '⏳' : '🔄'}</span>
+                                                <span>{isTrackingShipment ? 'جاري التحديث...' : 'تحديث الحالة من الشركة'}</span>
+                                            </button>
+                                            {order.shipment.airway_bill_url && (
+                                                <a
+                                                    href={order.shipment.airway_bill_url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="px-3 py-1.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded-lg text-xs font-bold transition-colors"
+                                                >
+                                                    تتبع خارجي ↗
+                                                </a>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {trackingMessage && (
+                                        <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-lg text-xs font-bold text-indigo-800">
+                                            {trackingMessage}
+                                        </div>
+                                    )}
+
+                                    {trackingEvents && trackingEvents.length > 0 && (
+                                        <div className="pt-2 border-t border-slate-200 space-y-1.5 max-h-48 overflow-y-auto">
+                                            <p className="text-[11px] font-bold text-gray-500">سجل حركة الشحنة:</p>
+                                            {trackingEvents.slice(0, 6).map((ev, i) => (
+                                                <div key={i} className="flex items-start justify-between gap-2 text-xs bg-white p-2 rounded-lg border border-gray-100">
+                                                    <div>
+                                                        <span className="font-bold text-gray-800">{ev.raw_status || ev.status}</span>
+                                                        {ev.description && <p className="text-[11px] text-gray-600 mt-0.5">{ev.description}</p>}
+                                                        {ev.location && <p className="text-[10px] text-gray-400">{ev.location}</p>}
+                                                    </div>
+                                                    <span className="text-[10px] font-mono text-gray-400 shrink-0" dir="ltr">{ev.time}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="space-y-3">
                                 <p className="text-xs text-gray-500">

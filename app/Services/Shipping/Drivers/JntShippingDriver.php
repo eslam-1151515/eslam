@@ -293,6 +293,32 @@ class JntShippingDriver implements ShippingProviderInterface
      */
     public function trackShipment(string $trackingNumber, ShippingGateway $gateway): array
     {
+        $results = $this->trackBatch([$trackingNumber], $gateway);
+
+        if (isset($results[$trackingNumber])) {
+            return $results[$trackingNumber];
+        }
+
+        return [
+            'tracking_number' => $trackingNumber,
+            'status'          => 'in_transit',
+            'events'          => [],
+        ];
+    }
+
+    /**
+     * Track multiple shipments at once using J&T Express /logistics/trace (supports comma-separated billCodes).
+     *
+     * @param  array<int, string>  $trackingNumbers
+     * @return array<string, array{tracking_number: string, status: string, events: array, raw?: array}>
+     */
+    public function trackBatch(array $trackingNumbers, ShippingGateway $gateway): array
+    {
+        $trackingNumbers = array_values(array_unique(array_filter(array_map('trim', $trackingNumbers))));
+        if (empty($trackingNumbers)) {
+            return [];
+        }
+
         $creds = $gateway->credentials ?? [];
         $apiAccount = $creds['api_account'] ?? $creds['api_key'] ?? null;
         $privateKey = $creds['private_key'] ?? null;
@@ -300,68 +326,247 @@ class JntShippingDriver implements ShippingProviderInterface
         $isSandbox = (bool) ($creds['is_sandbox'] ?? false);
 
         if (empty($apiAccount) || empty($privateKey)) {
-            return [
-                'tracking_number' => $trackingNumber,
-                'status'          => 'in_transit',
-                'events'          => [],
-            ];
+            return [];
         }
 
-        $baseUrl = $isSandbox 
-            ? 'https://demoopenapi.jtjms-eg.com/webopenplatformapi/api' 
+        $baseUrl = $isSandbox
+            ? 'https://demoopenapi.jtjms-eg.com/webopenplatformapi/api'
             : 'https://openapi.jtjms-eg.com/webopenplatformapi/api';
 
         $url = "{$baseUrl}/logistics/trace";
+        $results = [];
 
-        $payload = [
-            'customerCode' => $customerCode,
-            'billCodes'    => $trackingNumber,
-        ];
+        foreach (array_chunk($trackingNumbers, 25) as $chunk) {
+            $payload = [
+                'customerCode' => $customerCode,
+                'billCodes'    => implode(',', $chunk),
+            ];
 
-        $bizContent = json_encode($payload, JSON_UNESCAPED_UNICODE);
-        $timestamp = (string) round(microtime(true) * 1000);
-        $digest = base64_encode(pack("H*", md5($bizContent . $privateKey)));
+            $bizContent = json_encode($payload, JSON_UNESCAPED_UNICODE);
+            $timestamp = (string) round(microtime(true) * 1000);
+            $digest = base64_encode(md5($bizContent . $privateKey, true));
 
-        try {
-            $response = Http::asForm()
-                ->withHeaders([
-                    'apiAccount'   => $apiAccount,
-                    'digest'       => $digest,
-                    'timestamp'    => $timestamp,
-                    'Content-Type' => 'application/x-www-form-urlencoded; charset=utf-8',
-                ])
-                ->timeout(15)
-                ->post($url, [
-                    'bizContent' => $bizContent,
-                ]);
+            try {
+                $response = Http::asForm()
+                    ->withHeaders([
+                        'apiAccount'   => $apiAccount,
+                        'digest'       => $digest,
+                        'timestamp'    => $timestamp,
+                        'Content-Type' => 'application/x-www-form-urlencoded; charset=utf-8',
+                    ])
+                    ->timeout(15)
+                    ->post($url, [
+                        'bizContent' => $bizContent,
+                    ]);
 
-            $resData = $response->json();
-            $events = [];
-            $latestStatus = 'in_transit';
+                $resData = $response->json();
 
-            if (!empty($resData['data'][0]['details'])) {
-                foreach ($resData['data'][0]['details'] as $item) {
-                    $events[] = [
-                        'status'      => $item['scanType'] ?? 'UPDATE',
-                        'time'        => $item['scanTime'] ?? now()->toIso8601String(),
-                        'description' => $item['desc'] ?? '',
-                        'location'    => $item['scandata'] ?? '',
+                if (!$response->successful() || !is_array($resData)) {
+                    Log::warning('J&T Express trace HTTP failure', [
+                        'status' => $response->status(),
+                        'bills'  => $chunk,
+                    ]);
+                    continue;
+                }
+
+                $dataNode = $resData['data'] ?? null;
+                if (!is_array($dataNode)) {
+                    continue;
+                }
+
+                // J&T may return a list of objects or a single associative object
+                $billNodes = array_is_list($dataNode) ? $dataNode : [$dataNode];
+
+                foreach ($billNodes as $billNode) {
+                    if (!is_array($billNode)) {
+                        continue;
+                    }
+
+                    $billCode = (string) ($billNode['billCode'] ?? $billNode['waybillNo'] ?? ($chunk[0] ?? ''));
+                    if ($billCode === '') {
+                        continue;
+                    }
+
+                    $details = is_array($billNode['details'] ?? null) ? $billNode['details'] : [];
+                    $sortedDetails = static::sortDetailsNewestFirst($details);
+
+                    $events = [];
+                    foreach ($sortedDetails as $item) {
+                        if (!is_array($item)) {
+                            continue;
+                        }
+                        $scanType = (string) ($item['scanType'] ?? $item['scanTypeCode'] ?? 'UPDATE');
+                        $desc = (string) ($item['desc'] ?? $item['remark'] ?? '');
+                        $events[] = [
+                            'status'      => static::mapScanToStatus($scanType, $desc),
+                            'raw_status'  => $scanType,
+                            'time'        => $item['scanTime'] ?? now()->toIso8601String(),
+                            'description' => $desc,
+                            'location'    => $item['scandata'] ?? ($item['scanNetworkName'] ?? ($item['city'] ?? '')),
+                        ];
+                    }
+
+                    $results[$billCode] = [
+                        'tracking_number' => $billCode,
+                        'status'          => static::resolveStatusFromTrace($billNode, $sortedDetails),
+                        'events'          => $events,
+                        'raw'             => $billNode,
                     ];
                 }
+            } catch (\Throwable $e) {
+                Log::warning('J&T Express trace exception: ' . $e->getMessage(), [
+                    'bills' => $chunk,
+                ]);
             }
-
-            return [
-                'tracking_number' => $trackingNumber,
-                'status'          => $latestStatus,
-                'events'          => $events,
-            ];
-        } catch (\Throwable $e) {
-            return [
-                'tracking_number' => $trackingNumber,
-                'status'          => 'in_transit',
-                'events'          => [],
-            ];
         }
+
+        return $results;
+    }
+
+    /**
+     * Sort J&T trace details newest-first by scanTime while keeping original order on ties.
+     */
+    public static function sortDetailsNewestFirst(array $details): array
+    {
+        if (count($details) <= 1) {
+            return array_values($details);
+        }
+
+        $indexed = [];
+        foreach (array_values($details) as $idx => $item) {
+            $ts = 0;
+            if (is_array($item) && !empty($item['scanTime'])) {
+                $parsed = strtotime((string) $item['scanTime']);
+                if ($parsed !== false) {
+                    $ts = $parsed;
+                }
+            }
+            $indexed[] = ['idx' => $idx, 'ts' => $ts, 'item' => $item];
+        }
+
+        usort($indexed, function ($a, $b) {
+            if ($a['ts'] !== $b['ts']) {
+                return $b['ts'] <=> $a['ts'];
+            }
+            return $a['idx'] <=> $b['idx'];
+        });
+
+        return array_map(fn ($row) => $row['item'], $indexed);
+    }
+
+    /**
+     * Resolve normalized shipment status from a J&T trace node.
+     */
+    public static function resolveStatusFromTrace(array $traceNode, ?array $sortedDetails = null): string
+    {
+        $details = $sortedDetails ?? static::sortDetailsNewestFirst(
+            is_array($traceNode['details'] ?? null) ? $traceNode['details'] : []
+        );
+
+        if (!empty($details) && is_array($details[0])) {
+            $latest = $details[0];
+            $scanType = (string) ($latest['scanType'] ?? $latest['scanTypeCode'] ?? $latest['status'] ?? '');
+            $desc = (string) ($latest['desc'] ?? $latest['remark'] ?? '');
+            return static::mapScanToStatus($scanType, $desc);
+        }
+
+        $fallbackStatus = (string) ($traceNode['transitStatus'] ?? $traceNode['status'] ?? $traceNode['orderStatus'] ?? '');
+        if ($fallbackStatus !== '') {
+            return static::mapScanToStatus($fallbackStatus, '');
+        }
+
+        return 'in_transit';
+    }
+
+    /**
+     * Map J&T scanType / description to normalized OrderSaif shipment status:
+     * created | picked_up | in_transit | delivered | returned | cancelled
+     */
+    public static function mapScanToStatus(?string $scanType, ?string $description = ''): string
+    {
+        $scan = mb_strtolower(trim((string) $scanType));
+        $desc = mb_strtolower(trim((string) $description));
+        $combined = trim($scan . ' ' . $desc);
+
+        if ($combined === '') {
+            return 'in_transit';
+        }
+
+        // 1. Check returned/RTS first because J&T uses "Return Sign" / "退回签收" which includes "Sign"
+        $returnNeedles = [
+            'return', 'returned', 'return sign', 'return_sign', 'rts',
+            '退回', '退件', '退签', '退回签收',
+            'مرتجع', 'تم الإرجاع', 'إرجاع', 'ارتجاع',
+        ];
+        foreach ($returnNeedles as $needle) {
+            if (str_contains($combined, $needle)) {
+                return 'returned';
+            }
+        }
+
+        // 2. Check cancelled
+        $cancelNeedles = [
+            'cancel', 'cancelled', 'canceled', 'void',
+            '取消', '订单取消',
+            'ملغي', 'إلغاء', 'الغاء',
+        ];
+        foreach ($cancelNeedles as $needle) {
+            if (str_contains($combined, $needle)) {
+                return 'cancelled';
+            }
+        }
+
+        // 3. Guard against failed/attempted delivery descriptions so "not delivered" isn't marked delivered
+        $failedDeliveryNeedles = [
+            'not delivered', 'undelivered', 'delivery failed', 'failed delivery',
+            'unsuccessful', 'reschedule', 'problem', 'exception', 'refused', 'unreachable',
+            '异常', '问题件', '疑难件', '派件失败', '未妥投',
+            'لم يتم التسليم', 'تعذر التسليم', 'فشل التوصيل', 'فشل التسليم', 'رفض الاستلام', 'تأجيل', 'لا يرد',
+        ];
+        foreach ($failedDeliveryNeedles as $needle) {
+            if (str_contains($combined, $needle)) {
+                return 'in_transit';
+            }
+        }
+
+        // 4. Delivered / Signed
+        $deliveredNeedles = [
+            'delivered', 'pod', 'sign', 'signed',
+            '快件签收', '签收', '客户签收', '本人签收',
+            'تم التسليم', 'تم التوصيل', 'تم التوقيع', 'تسليم العميل', 'سلم للعميل',
+        ];
+        foreach ($deliveredNeedles as $needle) {
+            if (str_contains($combined, $needle)) {
+                return 'delivered';
+            }
+        }
+
+        // 5. Picked up
+        $pickupNeedles = [
+            'pick up', 'pickup', 'picked up', 'picked_up', 'collect',
+            '揽收', '快件揽收',
+            'تم الاستلام من المرسل', 'تم استلام الشحنة',
+        ];
+        foreach ($pickupNeedles as $needle) {
+            if (str_contains($combined, $needle)) {
+                return 'picked_up';
+            }
+        }
+
+        return 'in_transit';
+    }
+
+    /**
+     * Verify J&T Open Platform webhook digest header: base64(md5(bizContent + privateKey, true))
+     */
+    public static function verifyWebhookDigest(string $rawBizContent, string $digestHeader, string $privateKey): bool
+    {
+        if ($digestHeader === '' || $privateKey === '') {
+            return false;
+        }
+
+        $expected = base64_encode(md5($rawBizContent . $privateKey, true));
+        return hash_equals($expected, trim($digestHeader));
     }
 
     /**

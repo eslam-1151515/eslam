@@ -37,6 +37,10 @@ Route::post('/webhooks/paymob', [PaymobWebhookController::class, 'handle'])->nam
 use App\Http\Controllers\Api\KashierWebhookController;
 Route::post('/webhooks/kashier', [KashierWebhookController::class, 'handle'])->name('api.webhooks.kashier');
 
+// J&T Express Shipping Status Webhook
+use App\Http\Controllers\Api\JntWebhookController;
+Route::post('/webhooks/jnt', [JntWebhookController::class, 'handle'])->name('api.webhooks.jnt');
+
 // Health check endpoint (no authentication required)
 use App\Http\Controllers\Api\HealthCheckController;
 Route::get('/health', [HealthCheckController::class, 'check'])->name('api.health');

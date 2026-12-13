@@ -31,6 +31,8 @@ export default function OrdersIndex({
     const [showShipModal, setShowShipModal] = useState(false);
     const [selectedProvider, setSelectedProvider] = useState(shippingGateways?.[0]?.provider || 'jnt');
     const [isShipping, setIsShipping] = useState(false);
+    const [isSyncingShipments, setIsSyncingShipments] = useState(false);
+    const [autoSyncNotice, setAutoSyncNotice] = useState('');
 
     useEffect(() => {
         if (flash?.insufficient_balance) {
@@ -42,6 +44,50 @@ export default function OrdersIndex({
     useEffect(() => {
         setSelectedIds([]);
     }, [orders.current_page]);
+
+    // Silent background sync for active shipments (throttled every 3 minutes)
+    useEffect(() => {
+        const hasActiveShipments = (statusCounts?.shipped ?? 0) > 0 || (fulfillmentCounts?.shipped ?? 0) > 0;
+        if (!hasActiveShipments) return;
+
+        const cacheKey = 'ordersaif_last_shipment_sync';
+        const lastSync = Number(sessionStorage.getItem(cacheKey) || 0);
+        const now = Date.now();
+        if (now - lastSync < 180000) return;
+
+        sessionStorage.setItem(cacheKey, String(now));
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+
+        fetch('/admin/shipments/sync', {
+            method: 'POST',
+            headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+            },
+            body: JSON.stringify({}),
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (data && data.updated_count > 0) {
+                    setAutoSyncNotice(data.message || `تم تحديث ${data.updated_count} طلب من شركة الشحن ✓`);
+                    router.reload({ only: ['orders', 'statusCounts', 'fulfillmentCounts'], preserveScroll: true });
+                }
+            })
+            .catch(() => {});
+    }, []);
+
+    const handleManualSyncShipments = () => {
+        if (isSyncingShipments) return;
+        setIsSyncingShipments(true);
+        setAutoSyncNotice('');
+        sessionStorage.setItem('ordersaif_last_shipment_sync', String(Date.now()));
+        router.post('/admin/shipments/sync', {}, {
+            preserveScroll: true,
+            onFinish: () => setIsSyncingShipments(false),
+        });
+    };
 
     const handleSearch = (e) => {
         e?.preventDefault();
@@ -335,6 +381,12 @@ export default function OrdersIndex({
                     <div className="p-4 bg-emerald-50 border-r-4 border-emerald-500 rounded-xl text-emerald-900 text-sm font-bold animate-fade-in flex items-center justify-between">
                         <span>{flash.success}</span>
                         <span className="text-xs text-emerald-700 font-mono">رصيدك الحالي: {Math.round(wallet_balance)} ج.م</span>
+                    </div>
+                )}
+                {autoSyncNotice && (
+                    <div className="p-3 bg-indigo-50 border-r-4 border-indigo-500 rounded-xl text-indigo-900 text-xs font-bold flex items-center justify-between">
+                        <span>🔄 {autoSyncNotice}</span>
+                        <button type="button" onClick={() => setAutoSyncNotice('')} className="text-indigo-500 hover:text-indigo-800">✕</button>
                     </div>
                 )}
 
@@ -653,7 +705,17 @@ export default function OrdersIndex({
                     </div>
 
                     {/* Quick Select Buttons */}
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={handleManualSyncShipments}
+                            disabled={isSyncingShipments}
+                            className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl text-xs font-bold border border-purple-200 transition-colors shadow-2xs flex items-center gap-1 disabled:opacity-60 cursor-pointer"
+                            title="جلب آخر حالات التسليم من شركة الشحن وتحديث الطلبات فوراً"
+                        >
+                            <span>{isSyncingShipments ? '⏳' : '🔄'}</span>
+                            <span>{isSyncingShipments ? 'جاري تحديث الشحنات...' : 'تحديث حالات الشحن'}</span>
+                        </button>
                         <button
                             type="button"
                             onClick={selectConfirmedAndUnprinted}

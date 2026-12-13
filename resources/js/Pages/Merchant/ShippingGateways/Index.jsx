@@ -2,12 +2,20 @@ import React, { useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import MerchantLayout from '@/Layouts/MerchantLayout';
 
-export default function ShippingGatewaysIndex({ providers = [], autoDispatch = {} }) {
+export default function ShippingGatewaysIndex({ providers = [], autoDispatch = {}, jntWebhookUrl = '' }) {
     const { flash, errors } = usePage().props;
     const [selectedProvider, setSelectedProvider] = useState(null);
     const [loading, setLoading] = useState(false);
     const [savingAutoDispatch, setSavingAutoDispatch] = useState(false);
     const [imageErrors, setImageErrors] = useState({});
+    const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+    const handleCopyWebhook = () => {
+        if (!jntWebhookUrl) return;
+        navigator.clipboard?.writeText(jntWebhookUrl);
+        setCopiedWebhook(true);
+        setTimeout(() => setCopiedWebhook(false), 2000);
+    };
 
     // Auto-dispatch state
     const [autoDispatchForm, setAutoDispatchForm] = useState({
@@ -298,6 +306,27 @@ export default function ShippingGatewaysIndex({ providers = [], autoDispatch = {
                                                     ? p.connected_account.substring(0, 10) + '...' + p.connected_account.substring(p.connected_account.length - 8)
                                                     : p.connected_account}
                                             </span>
+                                        </div>
+                                    )}
+
+                                    {p.id === 'jnt' && jntWebhookUrl && (
+                                        <div className="mt-2 p-2.5 bg-indigo-50 border border-indigo-200 rounded-xl text-[11px] text-indigo-900 space-y-1">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-bold">🔔 رابط إشعارات التسليم (Webhook):</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleCopyWebhook}
+                                                    className="px-2 py-0.5 bg-indigo-600 text-white rounded text-[10px] font-bold hover:bg-indigo-700 cursor-pointer"
+                                                >
+                                                    {copiedWebhook ? 'تم النسخ ✓' : 'نسخ'}
+                                                </button>
+                                            </div>
+                                            <p className="font-mono text-[10px] text-indigo-700 break-all select-all" dir="ltr">
+                                                {jntWebhookUrl}
+                                            </p>
+                                            <p className="text-[10px] text-indigo-600">
+                                                المزامنة التلقائية مفعّلة كل 10 دقائق، ويمكنك إضافة هذا الرابط في J&T للتحديث اللحظي.
+                                            </p>
                                         </div>
                                     )}
                                 </div>

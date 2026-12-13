@@ -148,6 +148,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('stats:update-dashboard')->hourly();
         // فحص صحة النظام كل 10 دقائق
         $schedule->command('monitor:health')->everyTenMinutes();
+        // مزامنة حالات الشحنات من شركات الشحن (مثل J&T) كل 10 دقائق
+        $schedule->command('shipments:sync-status')->everyTenMinutes()->withoutOverlapping();
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->report(function (\Throwable $e) {
