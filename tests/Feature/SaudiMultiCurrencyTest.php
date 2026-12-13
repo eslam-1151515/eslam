@@ -452,8 +452,8 @@ class SaudiMultiCurrencyTest extends TestCase
                 'result' => 'success',
                 'rates' => [
                     'USD' => 1,
-                    'SAR' => 3.75,
-                    'EGP' => 47.85,
+                    'SAR' => 3.7512,
+                    'EGP' => 47.8543,
                 ],
             ], 200),
         ]);

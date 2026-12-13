@@ -50,9 +50,14 @@ class SubscriptionController extends Controller
     public function liveRates()
     {
         $currencyService = app(\App\Services\CurrencyService::class);
-        $rates = method_exists($currencyService, 'fetchLiveUsdRates')
+        $rawRates = method_exists($currencyService, 'fetchLiveUsdRates')
             ? $currencyService->fetchLiveUsdRates(true)
             : $currencyService->getExchangeRates(null);
+
+        $rates = [];
+        foreach ($rawRates as $code => $val) {
+            $rates[$code] = round((float) $val, 2);
+        }
 
         return response()->json([
             'success' => true,

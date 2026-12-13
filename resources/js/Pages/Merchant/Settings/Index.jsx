@@ -20,10 +20,11 @@ export default function SettingsIndex({ settings }) {
             });
             const json = await res.json();
             if (json?.rates) {
+                const round2 = (v, fb) => Math.round(Number(v ?? fb) * 100) / 100;
                 setData('exchange_rates', {
                     USD: 1,
-                    SAR: json.rates.SAR ?? 3.75,
-                    EGP: json.rates.EGP ?? 50,
+                    SAR: round2(json.rates.SAR, 3.75),
+                    EGP: round2(json.rates.EGP, 50),
                 });
             }
         } catch (e) {

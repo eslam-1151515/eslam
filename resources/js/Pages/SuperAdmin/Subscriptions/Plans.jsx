@@ -16,10 +16,11 @@ export default function Plans({ plans, platformPricing = {} }) {
             });
             const json = await res.json();
             if (json?.rates) {
+                const round2 = (v, fb) => Math.round(Number(v ?? fb) * 100) / 100;
                 setData((prev) => ({
                     ...prev,
-                    exchange_rate_usd_sar: json.rates.SAR ?? prev.exchange_rate_usd_sar,
-                    exchange_rate_usd_egp: json.rates.EGP ?? prev.exchange_rate_usd_egp,
+                    exchange_rate_usd_sar: round2(json.rates.SAR, prev.exchange_rate_usd_sar),
+                    exchange_rate_usd_egp: round2(json.rates.EGP, prev.exchange_rate_usd_egp),
                 }));
             }
         } catch (e) {

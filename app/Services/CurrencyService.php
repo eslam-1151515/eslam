@@ -187,8 +187,8 @@ class CurrencyService
                     ) {
                         return [
                             'USD' => 1.0,
-                            'SAR' => round((float) $rates['SAR'], 4),
-                            'EGP' => round((float) $rates['EGP'], 4),
+                            'SAR' => round((float) $rates['SAR'], 2),
+                            'EGP' => round((float) $rates['EGP'], 2),
                         ];
                     }
                 }
@@ -204,8 +204,8 @@ class CurrencyService
                 if (is_array($globalRates) && isset($globalRates['SAR'], $globalRates['EGP'])) {
                     return [
                         'USD' => 1.0,
-                        'SAR' => (float) $globalRates['SAR'],
-                        'EGP' => (float) $globalRates['EGP'],
+                        'SAR' => round((float) $globalRates['SAR'], 2),
+                        'EGP' => round((float) $globalRates['EGP'], 2),
                     ];
                 }
             } catch (\Throwable $e) {
