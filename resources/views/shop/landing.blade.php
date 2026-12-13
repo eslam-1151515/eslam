@@ -1357,8 +1357,12 @@
                 $pData = $section['product_data'] ?? [];
                 $pName = $pData['name'] ?? ($section['product_name'] ?? 'منتج فاخر');
                 $pDesc = $pData['description'] ?? ($section['subtitle'] ?? '');
-                $pPrice = $pData['price'] ?? ($section['custom_price'] ?? 0);
-                $pOldPrice = $pData['original_price'] ?? ($section['original_price'] ?? 0);
+                $pPrice = isset($pData['price'])
+                    ? (float) $pData['price']
+                    : $currSvc->convert((float) ($section['custom_price'] ?? 0), $lpBaseCurr, $lpActiveCurr, $tenant ?? null);
+                $pOldPrice = isset($pData['original_price'])
+                    ? (float) $pData['original_price']
+                    : $currSvc->convert((float) ($section['original_price'] ?? 0), $lpBaseCurr, $lpActiveCurr, $tenant ?? null);
                 $pImg = $pData['image_url'] ?? ($section['image'] ?? '');
                 $curr = $lpCurrSymbol;
                 $features = $section['features'] ?? [];
@@ -1414,10 +1418,10 @@
                         <p class="product-desc">{{ $pDesc }}</p>
 
                         <div class="price-container">
-                            <span class="current-price">{{ number_format($pPrice) }} {{ $curr }}</span>
+                            <span class="current-price">{!! $currSvc->format((float)$pPrice, $lpActiveCurr, true) !!}</span>
                             @if ($pOldPrice > $pPrice)
-                                <span class="old-price">{{ number_format($pOldPrice) }} {{ $curr }}</span>
-                                <span class="save-badge">وفرت {{ number_format($pOldPrice - $pPrice) }} {{ $curr }}</span>
+                                <span class="old-price">{!! $currSvc->format((float)$pOldPrice, $lpActiveCurr, true) !!}</span>
+                                <span class="save-badge">وفرت {!! $currSvc->format((float)($pOldPrice - $pPrice), $lpActiveCurr, true) !!}</span>
                             @endif
                         </div>
 
@@ -1557,7 +1561,7 @@
                                         <span class="desc">بسعر العرض المميز</span>
                                     </div>
                                     <div class="tier-price">
-                                        <strong>{{ number_format($showcaseProduct['price']) }}</strong> {{ $curr }}
+                                        <strong>{!! $currSvc->format((float)$showcaseProduct['price'], $lpActiveCurr, true) !!}</strong>
                                     </div>
                                 </label>
 
@@ -1566,7 +1570,7 @@
                                     @foreach ($showcaseProduct['price_tiers'] as $tier)
                                         @php
                                             $qty = $tier['min_qty'] ?? ($tier['qty'] ?? ($tier['quantity'] ?? 2));
-                                            $totalPrice = $tier['price'] ?? 0;
+                                            $totalPrice = $currSvc->convert((float)($tier['price'] ?? 0), $lpBaseCurr, $lpActiveCurr, $tenant ?? null);
                                             $tierName = $tier['name'] ?? ($qty == 2 ? 'عرض قطعتين (وفر أكثر!)' : ($qty == 3 ? 'عرض 3 قطع (أفضل قيمة!)' : "عرض {$qty} قطع"));
                                         @endphp
                                         <label class="tier-option-card">
@@ -1576,7 +1580,7 @@
                                                 <span class="desc">توفير رائع وشحن مجاني!</span>
                                             </div>
                                             <div class="tier-price">
-                                                <strong>{{ number_format($totalPrice) }}</strong> {{ $curr }}
+                                                <strong>{!! $currSvc->format((float)$totalPrice, $lpActiveCurr, true) !!}</strong>
                                             </div>
                                         </label>
                                     @endforeach
@@ -1586,20 +1590,20 @@
                                         <input type="radio" name="qty_tier" value="2" onclick="selectQtyTier(2, {{ $showcaseProduct['price'] * 2 * 0.9 }}, 'عرض قطعتين (خصم 10%)')">
                                         <div class="tier-info">
                                             <span class="title">عرض قطعتين (خصم 10%)</span>
-                                            <span class="desc">وفر {{ number_format($showcaseProduct['price'] * 2 * 0.1) }} {{ $curr }} + شحن مجاني!</span>
+                                            <span class="desc">وفر {!! $currSvc->format((float)($showcaseProduct['price'] * 2 * 0.1), $lpActiveCurr, true) !!} + شحن مجاني!</span>
                                         </div>
                                         <div class="tier-price">
-                                            <strong>{{ number_format($showcaseProduct['price'] * 2 * 0.9) }}</strong> {{ $curr }}
+                                            <strong>{!! $currSvc->format((float)($showcaseProduct['price'] * 2 * 0.9), $lpActiveCurr, true) !!}</strong>
                                         </div>
                                     </label>
                                     <label class="tier-option-card">
                                         <input type="radio" name="qty_tier" value="3" onclick="selectQtyTier(3, {{ $showcaseProduct['price'] * 3 * 0.8 }}, 'عرض 3 قطع (خصم 20%)')">
                                         <div class="tier-info">
                                             <span class="title">عرض 3 قطع (خصم 20% - الأكثر طلباً)</span>
-                                            <span class="desc">وفر {{ number_format($showcaseProduct['price'] * 3 * 0.2) }} {{ $curr }} + شحن مجاني!</span>
+                                            <span class="desc">وفر {!! $currSvc->format((float)($showcaseProduct['price'] * 3 * 0.2), $lpActiveCurr, true) !!} + شحن مجاني!</span>
                                         </div>
                                         <div class="tier-price">
-                                            <strong>{{ number_format($showcaseProduct['price'] * 3 * 0.8) }}</strong> {{ $curr }}
+                                            <strong>{!! $currSvc->format((float)($showcaseProduct['price'] * 3 * 0.8), $lpActiveCurr, true) !!}</strong>
                                         </div>
                                     </label>
                                 @endif
@@ -1936,7 +1940,7 @@
         window.lpCurrSymbol = @json($lpCurrSymbol);
         function fmtLanding(v) {
             const num = window.lpActiveCurr === 'USD' ? Math.round(Number(v || 0) * 100) / 100 : Math.round(Number(v || 0));
-            if (window.lpActiveCurr === 'USD') return '$' + num.toLocaleString('en-US', { maximumFractionDigits: 2 });
+            if (window.lpActiveCurr === 'USD') return '\u2066$' + num.toLocaleString('en-US', { maximumFractionDigits: 2 }) + '\u2069';
             return num.toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' ' + window.lpCurrSymbol;
         }
         async function switchLandingCurrency(code) {

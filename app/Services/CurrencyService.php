@@ -6,7 +6,9 @@ use App\Models\Product;
 use App\Models\Setting;
 use App\Models\Tenant;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Facades\Http;
 
 class CurrencyService
 {
@@ -162,13 +164,67 @@ class CurrencyService
     }
 
     /**
-     * Resolve effective USD-anchored exchange rates (global super-admin defaults + tenant overrides).
+     * Fetch live USD-anchored exchange rates from open.er-api.com with 12-hour caching.
+     *
+     * @return array<string, float>
+     */
+    public function fetchLiveUsdRates(bool $forceRefresh = false): array
+    {
+        if ($forceRefresh) {
+            Cache::forget('live_exchange_rates_usd');
+        }
+
+        return Cache::remember('live_exchange_rates_usd', now()->addHours(12), function () {
+            try {
+                $response = Http::timeout(4)->get('https://open.er-api.com/v6/latest/USD');
+                if ($response->successful()) {
+                    $data = $response->json();
+                    $rates = $data['rates'] ?? [];
+                    if (
+                        isset($rates['SAR'], $rates['EGP'])
+                        && is_numeric($rates['SAR']) && (float) $rates['SAR'] > 0
+                        && is_numeric($rates['EGP']) && (float) $rates['EGP'] > 0
+                    ) {
+                        return [
+                            'USD' => 1.0,
+                            'SAR' => round((float) $rates['SAR'], 4),
+                            'EGP' => round((float) $rates['EGP'], 4),
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Ignore network errors and fallback to stored/default rates
+            }
+
+            try {
+                $globalRates = Setting::getGlobal('default_exchange_rates');
+                if (is_string($globalRates)) {
+                    $globalRates = json_decode($globalRates, true);
+                }
+                if (is_array($globalRates) && isset($globalRates['SAR'], $globalRates['EGP'])) {
+                    return [
+                        'USD' => 1.0,
+                        'SAR' => (float) $globalRates['SAR'],
+                        'EGP' => (float) $globalRates['EGP'],
+                    ];
+                }
+            } catch (\Throwable $e) {
+                // Fallback to hardcoded defaults
+            }
+
+            return self::DEFAULT_USD_RATES;
+        });
+    }
+
+    /**
+     * Resolve effective USD-anchored exchange rates (live rates, global super-admin defaults, and tenant overrides).
      *
      * @return array<string, float>
      */
     public function getExchangeRates(?Tenant $tenant = null): array
     {
         $rates = self::DEFAULT_USD_RATES;
+        $hasGlobalOverride = false;
 
         // 1. Global super-admin settings
         try {
@@ -181,6 +237,7 @@ class CurrencyService
                     $code = strtoupper((string) $code);
                     if (isset($rates[$code]) && is_numeric($val) && (float) $val > 0) {
                         $rates[$code] = (float) $val;
+                        $hasGlobalOverride = true;
                     }
                 }
             }
@@ -188,17 +245,24 @@ class CurrencyService
             $usdToSar = Setting::getGlobal('exchange_rate_usd_sar');
             if (is_numeric($usdToSar) && (float) $usdToSar > 0) {
                 $rates['SAR'] = (float) $usdToSar;
+                $hasGlobalOverride = true;
             }
 
             $usdToEgp = Setting::getGlobal('exchange_rate_usd_egp');
             if (is_numeric($usdToEgp) && (float) $usdToEgp > 0) {
                 $rates['EGP'] = (float) $usdToEgp;
+                $hasGlobalOverride = true;
             }
         } catch (\Throwable $e) {
             // Fallback to hardcoded defaults if settings table is unavailable (e.g. early boot/tests)
         }
 
-        // 2. Tenant-level overrides
+        // 2. If no manual global override, use live exchange rates (cached 12h)
+        if (!$hasGlobalOverride && (!app()->runningUnitTests() || Cache::has('live_exchange_rates_usd'))) {
+            $rates = $this->fetchLiveUsdRates();
+        }
+
+        // 3. Tenant-level overrides
         if ($tenant && is_array($tenant->exchange_rates)) {
             foreach ($tenant->exchange_rates as $code => $val) {
                 $code = strtoupper((string) $code);
@@ -300,6 +364,10 @@ class CurrencyService
         $formatted = $this->formatNumber($amount, $currency);
 
         if ($currency === 'USD') {
+            if ($withHtmlSymbol) {
+                return '<span dir="ltr" style="direction:ltr;unicode-bidi:isolate;display:inline-block;">$' . $formatted . '</span>';
+            }
+
             return '$' . $formatted;
         }
 

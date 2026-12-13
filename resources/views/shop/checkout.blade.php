@@ -605,7 +605,7 @@ const fmt = (n, c = activeCurrency) => {
     const val = roundCurr(n, c);
     if (c === 'USD') {
         const isWhole = Math.abs(val - Math.round(val)) < 0.0001;
-        return '$' + new Intl.NumberFormat('en-US', { minimumFractionDigits: isWhole ? 0 : 2, maximumFractionDigits: 2 }).format(val);
+        return '\u2066$' + new Intl.NumberFormat('en-US', { minimumFractionDigits: isWhole ? 0 : 2, maximumFractionDigits: 2 }).format(val) + '\u2069';
     }
     if (c === 'SAR') {
         return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(val) + ' ر.س';

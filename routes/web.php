@@ -103,6 +103,7 @@ Route::domain('app.' . $baseDomain)->group(function () {
 
         // Subscriptions & Plans Management
         Route::get('/subscriptions/plans', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'plans'])->name('superadmin.subscriptions.plans');
+        Route::get('/subscriptions/plans/live-rates', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'liveRates'])->name('superadmin.subscriptions.live-rates');
         Route::post('/subscriptions/plans/currency-pricing', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'updateCurrencyPricing'])->name('superadmin.subscriptions.update-currency-pricing');
         Route::get('/subscriptions/receipts', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'receipts'])->name('superadmin.subscriptions.receipts');
         Route::post('/subscriptions/receipts', [App\Http\Controllers\SuperAdmin\SubscriptionController::class, 'storeReceipt'])->name('superadmin.subscriptions.receipts.store');
@@ -235,6 +236,7 @@ Route::prefix('admin')->group(function () {
 
             // Settings routes
             Route::get('/settings', [\App\Http\Controllers\Merchant\SettingController::class, 'index'])->name('settings.index');
+            Route::get('/settings/live-rates', [\App\Http\Controllers\Merchant\SettingController::class, 'liveRates'])->name('settings.live-rates');
             Route::put('/settings', [\App\Http\Controllers\Merchant\SettingController::class, 'update'])->name('settings.update');
 
             // Store Domain Change routes

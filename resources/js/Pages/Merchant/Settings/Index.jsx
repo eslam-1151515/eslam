@@ -9,6 +9,29 @@ export default function SettingsIndex({ settings }) {
     const [activeTab, setActiveTab] = useState(initialTab);
     const [logoPreview, setLogoPreview] = useState(settings.logo_url);
     const [showToast, setShowToast] = useState(false);
+    const [baseCurrencyWarning, setBaseCurrencyWarning] = useState(false);
+    const [fetchingLiveRates, setFetchingLiveRates] = useState(false);
+
+    const handleFetchLiveRates = async () => {
+        setFetchingLiveRates(true);
+        try {
+            const res = await fetch('/admin/settings/live-rates', {
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            const json = await res.json();
+            if (json?.rates) {
+                setData('exchange_rates', {
+                    USD: 1,
+                    SAR: json.rates.SAR ?? 3.75,
+                    EGP: json.rates.EGP ?? 50,
+                });
+            }
+        } catch (e) {
+            // ignore network error
+        } finally {
+            setFetchingLiveRates(false);
+        }
+    };
 
     // Form data setup
     const { data, setData, post, processing, errors } = useForm({
@@ -804,12 +827,23 @@ export default function SettingsIndex({ settings }) {
                                                             isChecked ? 'border-orange-400 bg-orange-50/50' : 'border-gray-200 bg-gray-50/50'
                                                         }`}
                                                     >
-                                                        <span className="text-sm font-bold text-gray-800">{curr.label}</span>
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="text-sm font-bold text-gray-800">{curr.label}</span>
+                                                            {isBase && (
+                                                                <span className="text-[10px] font-extrabold bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full border border-orange-200">
+                                                                    الافتراضية
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                         <input
                                                             type="checkbox"
                                                             checked={isChecked}
-                                                            disabled={isBase}
                                                             onChange={(e) => {
+                                                                if (isBase && !e.target.checked) {
+                                                                    setBaseCurrencyWarning(true);
+                                                                    return;
+                                                                }
+                                                                setBaseCurrencyWarning(false);
                                                                 const list = Array.isArray(data.enabled_currencies) ? [...data.enabled_currencies] : [];
                                                                 if (e.target.checked) {
                                                                     if (!list.includes(curr.code)) list.push(curr.code);
@@ -825,22 +859,38 @@ export default function SettingsIndex({ settings }) {
                                                 );
                                             })}
                                         </div>
+                                        {baseCurrencyWarning && (
+                                            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-2">
+                                                <span>⚠️</span>
+                                                <span>لا يمكن إزالة هذه العملة لأنها العملة الافتراضية للمتجر. لتعطيلها، غيّر عملة المتجر الأساسية أولاً.</span>
+                                            </div>
+                                        )}
                                     </div>
 
                                     {/* Exchange Rates */}
                                     <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 space-y-3">
-                                        <div className="flex items-center justify-between">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div>
                                                 <div className="text-sm font-bold text-gray-800">أسعار الصرف المخصصة (مقابل 1 دولار أمريكي USD)</div>
                                                 <div className="text-xs text-gray-500">تُستخدم لتحويل الأسعار تلقائياً للعملات التي لم تحدد لها سعراً يدوياً في المنتج.</div>
                                             </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => setData('exchange_rates', settings.default_exchange_rates || { USD: 1, SAR: 3.75, EGP: 50 })}
-                                                className="text-xs font-bold text-orange-600 hover:underline cursor-pointer"
-                                            >
-                                                استعادة سعر المنصة الافتراضي
-                                            </button>
+                                            <div className="flex items-center gap-3">
+                                                <button
+                                                    type="button"
+                                                    onClick={handleFetchLiveRates}
+                                                    disabled={fetchingLiveRates}
+                                                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                                                >
+                                                    {fetchingLiveRates ? 'جاري الجلب...' : '🔄 تحديث حسب سعر الصرف الحالي'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setData('exchange_rates', settings.default_exchange_rates || { USD: 1, SAR: 3.75, EGP: 50 })}
+                                                    className="text-xs font-bold text-orange-600 hover:underline cursor-pointer"
+                                                >
+                                                    استعادة سعر المنصة الافتراضي
+                                                </button>
+                                            </div>
                                         </div>
                                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                             <div>

@@ -528,7 +528,7 @@
                 </div>
               </div>
             </div>` : ''}
-            ${renderBundles(p)}
+            <div id="bundlesContainer">${renderBundles(p)}</div>
             <div id="variantsContainer">
               ${renderSizesAndColors(p, 1)}
             </div>
@@ -1591,6 +1591,38 @@
       }
     };
 
+    window.addEventListener('store:currency-changed', function () {
+      const p = window.currentProductData;
+      if (!p) return;
+      const bundlesWrap = document.getElementById('bundlesContainer');
+      if (bundlesWrap && typeof renderBundles === 'function') {
+        const checkedVal = document.querySelector('input[name="bundle_tier"]:checked')?.value;
+        bundlesWrap.innerHTML = renderBundles(p);
+        if (checkedVal) {
+          const restored = bundlesWrap.querySelector(`input[name="bundle_tier"][value="${checkedVal}"]`);
+          if (restored) {
+            restored.checked = true;
+            if (typeof updateBundleSelection === 'function') updateBundleSelection(restored);
+          }
+        }
+      }
+      const priceOldEl = document.getElementById('mainPriceOld');
+      if (priceOldEl) {
+        const bundleInput = document.querySelector('input[name="bundle_tier"]:checked');
+        const qty = bundleInput ? parseInt(bundleInput.value) : 1;
+        const basePrice = p.price_after || p.price || 0;
+        const oldBase = p.price_before || basePrice;
+        const totalOld = oldBase * qty;
+        const totalNow = bundleInput ? Number(bundleInput.dataset.price) : basePrice * qty;
+        if (totalOld > totalNow) {
+          const pct = Math.round(((totalOld - totalNow) / totalOld) * 100);
+          priceOldEl.innerHTML = `<span class='old'>${BirdCart.formatEGP(totalOld)}</span> <span class='badge-discount'><span>خصم</span><span>-${pct}%</span></span>`;
+        }
+      }
+      if (typeof window.updateTotalPrice === 'function') {
+        window.updateTotalPrice();
+      }
+    });
     window.updateStockIndicator = function() {
       const p = window.currentProductData;
       if (!p) return;

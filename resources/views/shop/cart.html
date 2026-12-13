@@ -809,6 +809,7 @@
       items[idx].qty = Math.max(1, (items[idx].qty || 1) + delta);
       BirdCart.saveCart(items);
       loadCart();
+    window.addEventListener('store:currency-changed', function() { loadCart(); });
       showToast('تم تحديث الكمية');
     }
 
@@ -825,6 +826,7 @@
         BirdCart.saveCart(items);
       }
       loadCart();
+    window.addEventListener('store:currency-changed', function() { loadCart(); });
       showToast('تم حذف المنتج');
     }
 
@@ -837,6 +839,7 @@
       saved.push(item);
       localStorage.setItem('ordersaif_saved_items', JSON.stringify(saved));
       loadCart();
+    window.addEventListener('store:currency-changed', function() { loadCart(); });
       showToast('تم الحفظ لوقت لاحق');
     }
 
@@ -849,6 +852,7 @@
       items.push(item);
       BirdCart.saveCart(items);
       loadCart();
+    window.addEventListener('store:currency-changed', function() { loadCart(); });
       showToast('تمت الإضافة للسلة');
     }
 
@@ -865,6 +869,7 @@
           shipping_type: 'free', qty: 1, selectedSize: null, selectedColor: null,
         });
         loadCart();
+    window.addEventListener('store:currency-changed', function() { loadCart(); });
         showToast('تمت إضافة المنتج المكمل');
       }
     }
@@ -888,6 +893,7 @@
           localStorage.setItem('ordersaif_coupon_type', data.summary.coupon.type);
           localStorage.setItem('ordersaif_coupon_value', data.summary.coupon.value);
           loadCart();
+    window.addEventListener('store:currency-changed', function() { loadCart(); });
           showToast('تم تطبيق كود الخصم');
         }
       } catch (e) {
@@ -913,6 +919,7 @@
           localStorage.removeItem('ordersaif_coupon_value');
           localStorage.removeItem('ordersaif_coupon_discount');
           loadCart();
+    window.addEventListener('store:currency-changed', function() { loadCart(); });
           showToast('تمت إزالة كود الخصم');
         }
       } catch (e) {
@@ -923,6 +930,7 @@
 
     // Load cart on page load
     loadCart();
+    window.addEventListener('store:currency-changed', function() { loadCart(); });
 
     // Load settings dynamically (logo, phone, whatsapp)
     (function () {

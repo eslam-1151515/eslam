@@ -45,6 +45,22 @@ class SubscriptionController extends Controller
     }
 
     /**
+     * Fetch live USD-anchored exchange rates for SuperAdmin pricing editor.
+     */
+    public function liveRates()
+    {
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $rates = method_exists($currencyService, 'fetchLiveUsdRates')
+            ? $currencyService->fetchLiveUsdRates(true)
+            : $currencyService->getExchangeRates(null);
+
+        return response()->json([
+            'success' => true,
+            'rates'   => $rates,
+        ]);
+    }
+
+    /**
      * Update USD pricing for plans, order/whatsapp fees, opening gifts, and default exchange rates.
      */
     public function updateCurrencyPricing(Request $request): RedirectResponse

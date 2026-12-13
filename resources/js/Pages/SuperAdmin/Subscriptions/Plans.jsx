@@ -6,6 +6,28 @@ export default function Plans({ plans, platformPricing = {} }) {
     const { flash } = usePage().props;
     const [viewMode, setViewMode] = useState('grid'); // grid or table
     const [showPricingEditor, setShowPricingEditor] = useState(true);
+    const [fetchingLiveRates, setFetchingLiveRates] = useState(false);
+
+    const handleFetchLiveRates = async () => {
+        setFetchingLiveRates(true);
+        try {
+            const res = await fetch(route('superadmin.subscriptions.live-rates'), {
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            const json = await res.json();
+            if (json?.rates) {
+                setData((prev) => ({
+                    ...prev,
+                    exchange_rate_usd_sar: json.rates.SAR ?? prev.exchange_rate_usd_sar,
+                    exchange_rate_usd_egp: json.rates.EGP ?? prev.exchange_rate_usd_egp,
+                }));
+            }
+        } catch (e) {
+            // ignore network error
+        } finally {
+            setFetchingLiveRates(false);
+        }
+    };
 
     const planUsdMap = platformPricing?.plan_usd_prices || {};
     const { data, setData, post, processing, errors } = useForm({
@@ -97,11 +119,19 @@ export default function Plans({ plans, platformPricing = {} }) {
 
             {showPricingEditor && (
                 <form onSubmit={handleSavePricing} className="mb-8 bg-white rounded-2xl border border-gray-200 shadow-sm p-6 space-y-6" dir="rtl">
-                    <div className="border-b border-gray-100 pb-3 flex items-center justify-between">
+                    <div className="border-b border-gray-100 pb-3 flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h3 className="text-base font-extrabold text-gray-900">💵 إعدادات التسعير بالدولار (USD) وأسعار الصرف الافتراضية</h3>
                             <p className="text-xs text-gray-500 mt-0.5">تُطبق هذه القيم على التجار السعوديين والدوليين بشكل مستقل عن تسعير الجنيه المصري.</p>
                         </div>
+                        <button
+                            type="button"
+                            onClick={handleFetchLiveRates}
+                            disabled={fetchingLiveRates}
+                            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50"
+                        >
+                            {fetchingLiveRates ? 'جاري الجلب...' : '🔄 جلب سعر الصرف الحالي'}
+                        </button>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

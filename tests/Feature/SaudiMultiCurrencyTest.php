@@ -21,6 +21,8 @@ use App\Services\TapPaymentService;
 use App\Services\ZatcaQrService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -439,5 +441,32 @@ class SaudiMultiCurrencyTest extends TestCase
             $cleaned = preg_replace('/(\|\||:|=)\s*[\'"]ج\.م[\'"]/u', '', $content);
             $this->assertStringNotContainsString('ج.م', $cleaned, "Found hardcoded ج.م in Merchant/{$jsx}");
         }
+    }
+
+    public function test_live_exchange_rates_fetch_and_usd_rtl_isolation_html(): void
+    {
+        Cache::forget('live_exchange_rates_usd');
+
+        Http::fake([
+            'open.er-api.com/*' => Http::response([
+                'result' => 'success',
+                'rates' => [
+                    'USD' => 1,
+                    'SAR' => 3.75,
+                    'EGP' => 47.85,
+                ],
+            ], 200),
+        ]);
+
+        $rates = $this->currencyService->fetchLiveUsdRates(true);
+        $this->assertSame(1.0, $rates['USD']);
+        $this->assertSame(3.75, $rates['SAR']);
+        $this->assertSame(47.85, $rates['EGP']);
+
+        // USD HTML formatting wraps with dir="ltr" and unicode-bidi:isolate
+        $usdHtml = $this->currencyService->format(19.99, 'USD', true);
+        $this->assertStringContainsString('dir="ltr"', $usdHtml);
+        $this->assertStringContainsString('unicode-bidi:isolate', $usdHtml);
+        $this->assertStringContainsString('$19.99', $usdHtml);
     }
 }

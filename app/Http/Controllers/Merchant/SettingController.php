@@ -58,6 +58,22 @@ class SettingController extends Controller
     }
 
     /**
+     * Fetch live USD-anchored exchange rates for merchant settings.
+     */
+    public function liveRates()
+    {
+        $currencyService = app(CurrencyService::class);
+        $rates = method_exists($currencyService, 'fetchLiveUsdRates')
+            ? $currencyService->fetchLiveUsdRates(true)
+            : $currencyService->getExchangeRates(null);
+
+        return response()->json([
+            'success' => true,
+            'rates'   => $rates,
+        ]);
+    }
+
+    /**
      * Update the merchant settings.
      */
     public function update(UpdateSettingRequest $request)

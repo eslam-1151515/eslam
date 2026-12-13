@@ -503,7 +503,11 @@ window.StoreCurrency = (function() {
   function format(amount, currency, withHtml = true) {
     const curr = String(currency || getActiveCurrency()).toUpperCase();
     const numStr = formatNumber(amount, curr);
-    if (curr === 'USD') return '$' + numStr;
+    if (curr === 'USD') {
+      return withHtml
+        ? `<span dir="ltr" style="direction:ltr;unicode-bidi:isolate;display:inline-block;">$${numStr}</span>`
+        : '$' + numStr;
+    }
     if (curr === 'SAR') {
       return withHtml ? `${numStr} ${SAR_SVG}` : `${numStr} ر.س`;
     }
