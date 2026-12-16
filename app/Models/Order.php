@@ -206,6 +206,13 @@ class Order extends Model
             \Illuminate\Support\Facades\Cache::forget('admin_dashboard_stats');
         });
 
+        static::deleting(function ($order) {
+            \App\Models\Shipment::withoutGlobalScopes()->where('order_id', $order->id)->delete();
+            \App\Models\OrderReturn::withoutGlobalScopes()->where('order_id', $order->id)->delete();
+            \App\Models\StoreRating::withoutGlobalScopes()->where('order_id', $order->id)->update(['order_id' => null]);
+            \App\Models\AbandonedCart::withoutGlobalScopes()->where('converted_order_id', $order->id)->update(['converted_order_id' => null]);
+        });
+
         static::deleted(function ($order) {
             if ($order->tenant_id) {
                 \App\Services\CacheService::invalidateDashboardStats($order->tenant_id);

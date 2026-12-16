@@ -414,4 +414,45 @@ class ApiV1WebhookTest extends TestCase
             ->get('http://apitest.fastorder.test/admin/webhooks')
             ->assertOk();
     }
+
+    public function test_merchant_can_delete_webhook_order_from_dashboard(): void
+    {
+        $response = $this->withHeaders([
+            'X-API-Key' => $this->apiKey->key,
+        ])->postJson('http://apitest.fastorder.test/api/v1/webhooks/orders', [
+            'name' => 'أحمد علي',
+            'phone' => '01099887766',
+            'address' => 'مدينة نصر - القاهرة',
+            'governorate' => 'القاهرة',
+            'shipping_cost' => 50,
+            'items' => [
+                [
+                    'name' => 'منتج اختبار ويب هوك',
+                    'price' => 300,
+                    'qty' => 1,
+                ],
+            ],
+        ]);
+
+        $response->assertStatus(201);
+        $orderId = $response->json('data.id');
+
+        \App\Models\Shipment::create([
+            'tenant_id' => $this->tenant->id,
+            'order_id' => $orderId,
+            'provider' => 'bosta',
+            'tracking_number' => 'TRK-DEL-1',
+            'status' => 'pending',
+        ]);
+
+        $deleteResponse = $this->actingAs($this->merchant)
+            ->withSession(['tenant_id' => $this->tenant->id])
+            ->delete("http://apitest.fastorder.test/admin/orders/{$orderId}");
+
+        $deleteResponse->assertRedirect(route('orders.index'));
+        $deleteResponse->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('orders', ['id' => $orderId]);
+        $this->assertDatabaseMissing('shipments', ['order_id' => $orderId]);
+    }
 }

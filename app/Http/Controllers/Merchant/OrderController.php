@@ -9,6 +9,7 @@ use App\Models\StockMovement;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class OrderController extends Controller
@@ -257,14 +258,14 @@ class OrderController extends Controller
     public function unlock(Order $order)
     {
         if ($order->is_unlocked) {
-            return redirect()->route('merchant.orders.show', $order->id);
+            return redirect()->route('orders.show', $order->id);
         }
 
         $tenant = app(\App\Models\Tenant::class);
         $fee    = 2;
 
         if (($tenant->wallet_balance ?? 0) < $fee) {
-            return redirect()->route('merchant.orders.index')
+            return redirect()->route('orders.index')
                 ->with('insufficient_balance', 'رصيد المحفظة غير كافٍ. يرجى شحن المحفظة لعرض تفاصيل الطلب.');
         }
 
@@ -277,7 +278,7 @@ class OrderController extends Controller
         ]);
         $order->update(['is_unlocked' => true, 'unlocked_at' => now()]);
 
-        return redirect()->route('merchant.orders.show', $order->id);
+        return redirect()->route('orders.show', $order->id);
     }
 
     /**
@@ -292,7 +293,7 @@ class OrderController extends Controller
             $fee    = 2;
 
             if (($tenant->wallet_balance ?? 0) < $fee) {
-                return redirect()->route('merchant.orders.index')
+                return redirect()->route('orders.index')
                     ->with('insufficient_balance', 'رصيد المحفظة غير كافٍ. يرجى شحن المحفظة لعرض تفاصيل الطلب.');
             }
 
@@ -651,9 +652,11 @@ class OrderController extends Controller
      */
     public function destroy(Order $order)
     {
-        $order->shipment()?->delete();
-        $order->delete();
-        return redirect()->route('merchant.orders.index')->with('success', 'تم حذف الطلب بنجاح ✓');
+        DB::transaction(function () use ($order) {
+            $order->delete();
+        });
+
+        return redirect()->route('orders.index')->with('success', 'تم حذف الطلب بنجاح ✓');
     }
 
     /**
@@ -755,7 +758,7 @@ class OrderController extends Controller
         if (!$order->is_unlocked) {
             $tenant = app(\App\Models\Tenant::class);
             if (($tenant->wallet_balance ?? 0) < 2) {
-                return redirect()->route('merchant.orders.index')->with('insufficient_balance', 'برجاء الشحن لرؤية وطباعة تفاصيل الأوردر (رصيدك الحالي غير كافٍ، المطلوب 2 ج.م).');
+                return redirect()->route('orders.index')->with('insufficient_balance', 'برجاء الشحن لرؤية وطباعة تفاصيل الأوردر (رصيدك الحالي غير كافٍ، المطلوب 2 ج.م).');
             }
             $tenant->decrement('wallet_balance', 2);
             \App\Models\WalletTransaction::create([
@@ -1033,7 +1036,7 @@ class OrderController extends Controller
         if (!$order->is_unlocked) {
             $tenant = app(\App\Models\Tenant::class);
             if (($tenant->wallet_balance ?? 0) < 2) {
-                return redirect()->route('merchant.orders.index')->with('insufficient_balance', 'برجاء الشحن لرؤية وتحميل تفاصيل الأوردر (رصيدك الحالي غير كافٍ، المطلوب 2 ج.م).');
+                return redirect()->route('orders.index')->with('insufficient_balance', 'برجاء الشحن لرؤية وتحميل تفاصيل الأوردر (رصيدك الحالي غير كافٍ، المطلوب 2 ج.م).');
             }
             $tenant->decrement('wallet_balance', 2);
             \App\Models\WalletTransaction::create([
