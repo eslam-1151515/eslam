@@ -1968,11 +1968,21 @@
 
         var phoneInput = form.querySelector('[name="phone"]');
         var phoneErr = document.getElementById('qcPhoneError');
-        var phoneRegex = /^01[0125][0-9]{8}$/;
+        var _sc = (window.__SITE_SETTINGS__ && String(window.__SITE_SETTINGS__.country_code || 'EG').toUpperCase()) || 'EG';
+        var isSA = (_sc === 'SA');
+        var phoneRegex = isSA ? /^05[0-9]{8}$/ : /^01[0125][0-9]{8}$/;
         if (phoneInput) {
           var phoneVal = phoneInput.value ? phoneInput.value.replace(/[\s\+\-]/g, '') : '';
-          if (phoneVal.startsWith('201')) phoneVal = '0' + phoneVal.substring(2);
-          else if (phoneVal.startsWith('00201')) phoneVal = '0' + phoneVal.substring(4);
+          if (isSA) {
+            if (phoneVal.startsWith('00966')) phoneVal = phoneVal.substring(5);
+            else if (phoneVal.startsWith('966')) phoneVal = phoneVal.substring(3);
+            if (phoneVal.length === 9 && phoneVal.startsWith('5')) phoneVal = '0' + phoneVal;
+            if (phoneErr) phoneErr.textContent = 'يجب أن يكون رقم الجوال 10 أرقام ويبدأ بـ 05 (مثل: 0501234567)';
+          } else {
+            if (phoneVal.startsWith('201')) phoneVal = '0' + phoneVal.substring(2);
+            else if (phoneVal.startsWith('00201')) phoneVal = '0' + phoneVal.substring(4);
+            if (phoneErr) phoneErr.textContent = 'يجب أن يكون رقم الهاتف 11 رقماً ويبدأ بـ 01 (مثل: 01012345678)';
+          }
 
           if (!phoneVal || !phoneRegex.test(phoneVal)) {
             phoneInput.style.border = '2px solid #ef4444';
@@ -2413,6 +2423,29 @@
   });
   </script>
 
+<script>
+(function() {
+  function applyCountryLabelsProduct() {
+    var _sc = (window.__SITE_SETTINGS__ && String(window.__SITE_SETTINGS__.country_code || 'EG').toUpperCase()) || 'EG';
+    if (_sc !== 'SA') return;
+    var qcPhone = document.querySelector('#quickCheckoutForm [name="phone"]');
+    if (qcPhone) qcPhone.placeholder = 'رقم الجوال (مثل: 0501234567)';
+    var qcPhoneErr = document.getElementById('qcPhoneError');
+    if (qcPhoneErr) qcPhoneErr.textContent = 'يجب أن يكون رقم الجوال 10 أرقام ويبدأ بـ 05 (مثل: 0501234567)';
+    var qcGovErr = document.getElementById('qcGovError');
+    if (qcGovErr) qcGovErr.textContent = 'يرجى اختيار المنطقة';
+    var qcGovSel = document.getElementById('quickGovernorateSelect');
+    if (qcGovSel && qcGovSel.options.length > 0 && qcGovSel.options[0].value === '') {
+      qcGovSel.options[0].textContent = 'اختر المنطقة';
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyCountryLabelsProduct);
+  } else {
+    applyCountryLabelsProduct();
+  }
+})();
+</script>
 </body>
 
 </html>

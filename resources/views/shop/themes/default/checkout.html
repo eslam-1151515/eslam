@@ -86,7 +86,7 @@
             </div>
             <div>
               <label style="display: block; margin-bottom: 8px; font-weight: 600; color: #374151;">رقم الهاتف <span style="color:#ef4444">*</span></label>
-              <input required name="phone" id="phoneInput" type="tel" inputmode="tel" maxlength="11"
+              <input required name="phone" id="phoneInput" type="tel" inputmode="tel" maxlength="14"
                 placeholder="رقم الهاتف - مثال 01012345678"
                 style="width: 100%; padding: 12px 16px; border: 2px solid #e5e7eb; border-radius: 12px; font-size: 15px; font-family: Cairo, sans-serif; transition: all 0.3s ease; text-align: right; direction: rtl;"
                 onfocus="this.style.borderColor='#4f46e5'" onblur="this.style.borderColor='#e5e7eb'">
@@ -459,33 +459,68 @@
       const total = Math.max(0, subtotal - appliedDiscount + currentShippingCost);
       const totalElement = document.getElementById('totalAmount');
       if (totalElement) {
-        totalElement.textContent = new Intl.NumberFormat('en-EG').format(total) + ' جنيه';
+        if (window.StoreCurrency && typeof window.StoreCurrency.format === 'function') {
+          totalElement.innerHTML = window.StoreCurrency.format(total);
+        } else {
+          totalElement.textContent = new Intl.NumberFormat('en-EG').format(total) + ' جنيه';
+        }
       }
     }
 
-    // Phone Input Realtime Formatting & Validation
+    // Phone Input Realtime Formatting & Validation (EG & SA aware)
     const pInput = document.getElementById('phoneInput');
     const pErr = document.getElementById('phoneErrorMsg');
-    const phoneRegex = /^01[0125][0-9]{8}$/;
+    const _storeCountry = (window.__SITE_SETTINGS__ && String(window.__SITE_SETTINGS__.country_code || 'EG').toUpperCase()) || 'EG';
+    const isSAStore = (_storeCountry === 'SA');
+    const phoneRegex = isSAStore ? /^05[0-9]{8}$/ : /^01[0125][0-9]{8}$/;
 
     if (pInput) {
+      if (isSAStore) {
+        pInput.placeholder = 'رقم الجوال - مثال 0501234567';
+        pInput.setAttribute('maxlength', '14');
+        if (pErr) pErr.textContent = 'يجب أن يكون رقم الجوال 10 أرقام ويبدأ بـ 05 (مثل: 0501234567)';
+        const govLabel = document.querySelector('label[for="governorateSelect"], #governorateSelect')?.closest('div')?.parentElement?.querySelector('label span');
+        if (govLabel && govLabel.textContent.trim() === 'المحافظة') govLabel.textContent = 'المنطقة';
+        const govSel = document.getElementById('governorateSelect');
+        if (govSel && govSel.options.length > 0 && govSel.options[0].value === '') {
+          govSel.options[0].textContent = 'اختر المنطقة';
+        }
+      }
       pInput.addEventListener('input', function() {
         let val = this.value.replace(/\D/g, '');
-        if (val.length >= 1 && val[0] !== '0') val = '0' + val;
-        if (val.length >= 2 && val[1] !== '1') val = '01' + val.slice(2);
-        this.value = val.slice(0, 11);
-
-        if (this.value.length === 11) {
-          if (phoneRegex.test(this.value)) {
-            this.style.borderColor = '#10b981';
-            if (pErr) pErr.style.display = 'none';
+        if (isSAStore) {
+          if (val.startsWith('00966')) val = val.slice(5);
+          else if (val.startsWith('966')) val = val.slice(3);
+          if (val.length >= 1 && val[0] !== '0') val = '0' + val;
+          this.value = val.slice(0, 10);
+          if (this.value.length === 10) {
+            if (phoneRegex.test(this.value)) {
+              this.style.borderColor = '#10b981';
+              if (pErr) pErr.style.display = 'none';
+            } else {
+              this.style.borderColor = '#ef4444';
+              if (pErr) pErr.style.display = 'block';
+            }
           } else {
-            this.style.borderColor = '#ef4444';
-            if (pErr) pErr.style.display = 'block';
+            this.style.borderColor = '#e5e7eb';
+            if (pErr) pErr.style.display = 'none';
           }
         } else {
-          this.style.borderColor = '#e5e7eb';
-          if (pErr) pErr.style.display = 'none';
+          if (val.length >= 1 && val[0] !== '0') val = '0' + val;
+          if (val.length >= 2 && val[1] !== '1') val = '01' + val.slice(2);
+          this.value = val.slice(0, 11);
+          if (this.value.length === 11) {
+            if (phoneRegex.test(this.value)) {
+              this.style.borderColor = '#10b981';
+              if (pErr) pErr.style.display = 'none';
+            } else {
+              this.style.borderColor = '#ef4444';
+              if (pErr) pErr.style.display = 'block';
+            }
+          } else {
+            this.style.borderColor = '#e5e7eb';
+            if (pErr) pErr.style.display = 'none';
+          }
         }
       });
     }
