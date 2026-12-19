@@ -275,7 +275,7 @@ class KashierService
 
         $merchantId = (string) ($creds['merchant_id'] ?? '');
         $apiKey = (string) ($creds['api_key'] ?? $creds['payment_api_key'] ?? '');
-        $secretKey = (string) ($creds['secret_key'] ?? '');
+        $secretKey = (string) ($creds['secret_key'] ?? $creds['api_secret'] ?? '');
         $mode = (!empty($settings['is_live']) || ($settings['mode'] ?? '') === 'live') ? 'live' : 'test';
 
         return new self($merchantId, $apiKey, $secretKey, $mode);
