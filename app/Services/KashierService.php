@@ -110,7 +110,7 @@ class KashierService
             'serverWebhook'    => $webhookUrl,
             'display'          => 'ar',
             'type'             => 'one-time',
-            'allowedMethods'   => 'card,wallet',
+            'allowedMethods'   => 'card,wallet,apple_pay',
             'customer'         => [
                 'email'     => $email,
                 'reference' => $customerRef,
@@ -207,7 +207,7 @@ class KashierService
             'serverWebhook'    => $webhookUrl,
             'display'          => 'ar',
             'type'             => 'one-time',
-            'allowedMethods'   => 'card,wallet',
+            'allowedMethods'   => 'card,wallet,apple_pay',
             'customer'         => [
                 'email'     => $email,
                 'reference' => "order-{$order->id}",
