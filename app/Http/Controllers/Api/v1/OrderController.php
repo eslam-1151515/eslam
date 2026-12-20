@@ -79,7 +79,6 @@ class OrderController extends Controller
         if ($externalOrderId === '') {
             $externalOrderId = null;
         }
-        $txStarted = false;
 
         try {
             // توحيد المسميات البديلة الشائعة في أنظمة الطلبات والـ Webhooks
@@ -375,97 +374,112 @@ class OrderController extends Controller
                 $notesParts[] = "[طلب وارد عبر API/Webhook]";
             }
 
-            DB::beginTransaction();
-            $txStarted = true;
+            $order = DB::transaction(function () use (
+                $tenant,
+                $validated,
+                $request,
+                $governorateName,
+                $paymentMethod,
+                $paymentStatus,
+                $shippingCost,
+                $couponCode,
+                $discount,
+                $orderItems,
+                $subtotal,
+                $total,
+                $status,
+                $notesParts,
+                $appliedCoupon,
+                $stockDeductions
+            ) {
+                $order = Order::createWithReference([
+                    'tenant_id'        => $tenant->id,
+                    'customer_name'    => trim((string) $validated['customer_name']),
+                    'customer_phone'   => trim((string) $validated['customer_phone']),
+                    'customer_email'   => $validated['customer_email'] ?? null,
+                    'customer_address' => trim((string) $validated['customer_address']),
+                    'ip_address'       => $request->header('CF-Connecting-IP') ?: ($request->header('X-Forwarded-For') ? trim(explode(',', $request->header('X-Forwarded-For'))[0]) : null) ?: $request->ip(),
+                    'ip_country'       => strtolower($request->header('CF-IPCountry') ?: $request->header('X-Country') ?: 'eg'),
+                    'governorate'      => $governorateName,
+                    'payment_method'   => $paymentMethod,
+                    'payment_status'   => $paymentStatus,
+                    'shipping_cost'    => $shippingCost,
+                    'coupon_code'      => $couponCode,
+                    'discount'         => $discount,
+                    'items'            => $orderItems,
+                    'subtotal'         => $subtotal,
+                    'total'            => $total,
+                    'status'           => $status,
+                    'notes'            => implode("\n", $notesParts),
+                ]);
 
-            $order = Order::createWithReference([
-                'tenant_id'        => $tenant->id,
-                'customer_name'    => trim((string) $validated['customer_name']),
-                'customer_phone'   => trim((string) $validated['customer_phone']),
-                'customer_email'   => $validated['customer_email'] ?? null,
-                'customer_address' => trim((string) $validated['customer_address']),
-                'ip_address'       => $request->header('CF-Connecting-IP') ?: ($request->header('X-Forwarded-For') ? trim(explode(',', $request->header('X-Forwarded-For'))[0]) : null) ?: $request->ip(),
-                'ip_country'       => strtolower($request->header('CF-IPCountry') ?: $request->header('X-Country') ?: 'eg'),
-                'governorate'      => $governorateName,
-                'payment_method'   => $paymentMethod,
-                'payment_status'   => $paymentStatus,
-                'shipping_cost'    => $shippingCost,
-                'coupon_code'      => $couponCode,
-                'discount'         => $discount,
-                'items'            => $orderItems,
-                'subtotal'         => $subtotal,
-                'total'            => $total,
-                'status'           => $status,
-                'notes'            => implode("\n", $notesParts),
-            ]);
-
-            if ($appliedCoupon) {
-                $appliedCoupon->increment('uses_count');
-            }
-
-            // خصم المخزون وتسجيل حركات المخزن
-            foreach ($stockDeductions as $deduction) {
-                /** @var Product $prod */
-                $prod = $deduction['product'];
-                $pieces = $deduction['piecesSelections'] ?? [];
-                $deductedQty = 0;
-
-                if (!empty($pieces)) {
-                    $singlePieceMultiQty = (count($pieces) === 1 && (int) $deduction['qty'] > 1 && empty($pieces[0]['qty']));
-                    foreach ($pieces as $piece) {
-                        $pieceQty = $singlePieceMultiQty
-                            ? (int) $deduction['qty']
-                            : max(1, (int) ($piece['qty'] ?? 1));
-                        $prod->decrementVariantStock(
-                            $pieceQty,
-                            $piece['size'] ?? null,
-                            $piece['color'] ?? null,
-                            is_array($piece['options'] ?? null) ? $piece['options'] : []
-                        );
-                        $deductedQty += $pieceQty;
-                    }
-                } else {
-                    $itemQty = (int) $deduction['qty'];
-                    $prod->decrementVariantStock(
-                        $itemQty,
-                        $deduction['selectedSize'],
-                        $deduction['selectedColor'],
-                        $deduction['options']
-                    );
-                    $deductedQty = $itemQty;
+                if ($appliedCoupon) {
+                    $appliedCoupon->increment('uses_count');
                 }
 
-                $optDesc = '';
-                if (!empty($deduction['options']) && is_array($deduction['options'])) {
-                    foreach ($deduction['options'] as $optK => $optV) {
-                        if ($optV) {
-                            $optDesc .= " | {$optK}: {$optV}";
+                // خصم المخزون وتسجيل حركات المخزن
+                foreach ($stockDeductions as $deduction) {
+                    /** @var Product $prod */
+                    $prod = $deduction['product'];
+                    $pieces = $deduction['piecesSelections'] ?? [];
+                    $deductedQty = 0;
+
+                    if (!empty($pieces)) {
+                        $singlePieceMultiQty = (count($pieces) === 1 && (int) $deduction['qty'] > 1 && empty($pieces[0]['qty']));
+                        foreach ($pieces as $piece) {
+                            $pieceQty = $singlePieceMultiQty
+                                ? (int) $deduction['qty']
+                                : max(1, (int) ($piece['qty'] ?? 1));
+                            $prod->decrementVariantStock(
+                                $pieceQty,
+                                $piece['size'] ?? null,
+                                $piece['color'] ?? null,
+                                is_array($piece['options'] ?? null) ? $piece['options'] : []
+                            );
+                            $deductedQty += $pieceQty;
+                        }
+                    } else {
+                        $itemQty = (int) $deduction['qty'];
+                        $prod->decrementVariantStock(
+                            $itemQty,
+                            $deduction['selectedSize'],
+                            $deduction['selectedColor'],
+                            $deduction['options']
+                        );
+                        $deductedQty = $itemQty;
+                    }
+
+                    $optDesc = '';
+                    if (!empty($deduction['options']) && is_array($deduction['options'])) {
+                        foreach ($deduction['options'] as $optK => $optV) {
+                            if ($optV) {
+                                $optDesc .= " | {$optK}: {$optV}";
+                            }
+                        }
+                    }
+
+                    StockMovement::create([
+                        'tenant_id'   => $prod->tenant_id,
+                        'product_id'  => $prod->id,
+                        'quantity'    => $deductedQty,
+                        'type'        => 'out',
+                        'description' => "مبيعات الطلب رقم #{$order->reference_number} (API)"
+                            . (!empty($deduction['selectedSize'])  ? " | مقاس: {$deduction['selectedSize']}"  : '')
+                            . (!empty($deduction['selectedColor']) ? " | لون: {$deduction['selectedColor']}" : '')
+                            . $optDesc,
+                    ]);
+
+                    if ($prod->stock <= $prod->low_stock_threshold && $tenant->owner) {
+                        try {
+                            $tenant->owner->notify(new \App\Notifications\LowStockNotification($prod, $prod->stock));
+                        } catch (\Throwable $e) {
+                            // لا نوقف العملية
                         }
                     }
                 }
 
-                StockMovement::create([
-                    'tenant_id'   => $prod->tenant_id,
-                    'product_id'  => $prod->id,
-                    'quantity'    => $deductedQty,
-                    'type'        => 'out',
-                    'description' => "مبيعات الطلب رقم #{$order->reference_number} (API)"
-                        . (!empty($deduction['selectedSize'])  ? " | مقاس: {$deduction['selectedSize']}"  : '')
-                        . (!empty($deduction['selectedColor']) ? " | لون: {$deduction['selectedColor']}" : '')
-                        . $optDesc,
-                ]);
-
-                if ($prod->stock <= $prod->low_stock_threshold && $tenant->owner) {
-                    try {
-                        $tenant->owner->notify(new \App\Notifications\LowStockNotification($prod, $prod->stock));
-                    } catch (\Throwable $e) {
-                        // لا نوقف العملية
-                    }
-                }
-            }
-
-            DB::commit();
-            $txStarted = false;
+                return $order;
+            }, 3);
 
             // إرسال التأكيد التلقائي عبر الواتساب إن كان مفعلاً
             try {
@@ -515,9 +529,6 @@ class OrderController extends Controller
 
             return response()->json($responseBody, 201);
         } catch (ValidationException $e) {
-            if ($txStarted) {
-                DB::rollBack();
-            }
             $errBody = [
                 'success' => false,
                 'message' => 'بيانات الطلب غير مكتملة أو غير صحيحة.',
@@ -526,9 +537,6 @@ class OrderController extends Controller
             $this->logInbound($tenant->id, $apiKey?->id, $endpoint, $request, $rawPayload, 422, $errBody, null, $externalOrderId, $startTime);
             return response()->json($errBody, 422);
         } catch (\Throwable $e) {
-            if ($txStarted) {
-                DB::rollBack();
-            }
             Log::error('Api\v1\OrderController::store error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
             $errBody = [
                 'success' => false,

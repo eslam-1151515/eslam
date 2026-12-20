@@ -455,4 +455,38 @@ class ApiV1WebhookTest extends TestCase
         $this->assertDatabaseMissing('orders', ['id' => $orderId]);
         $this->assertDatabaseMissing('shipments', ['order_id' => $orderId]);
     }
+
+    public function test_reference_number_checks_uniqueness_across_all_tenants_and_validation_returns_422(): void
+    {
+        $otherTenant = Tenant::create([
+            'uuid' => 'ref-check-tenant-uuid',
+            'name' => 'Ref Check Store',
+            'slug' => 'refcheckstore',
+            'is_active' => true,
+            'trial_ends_at' => now()->addMonth(),
+        ]);
+
+        // Force TenantScope to current tenant while another tenant already holds a reference_number
+        session(['tenant_id' => $this->tenant->id]);
+        Order::withoutGlobalScopes()->create([
+            'tenant_id' => $otherTenant->id,
+            'reference_number' => '99999',
+            'customer_name' => 'عميل آخر',
+            'customer_phone' => '01000000001',
+            'customer_address' => 'عنوان',
+            'governorate' => 'القاهرة',
+            'items' => [['name' => 'منتج', 'price' => 100, 'quantity' => 1]],
+            'subtotal' => 100,
+            'total' => 100,
+            'status' => 'pending',
+        ]);
+
+        // Validation error on webhook returns 422, not 500
+        $this->withHeaders([
+            'X-API-Key' => $this->apiKey->key,
+        ])->postJson('http://apitest.fastorder.test/api/v1/webhooks/orders', [
+            'name' => 'بدون رقم هاتف',
+        ])->assertStatus(422)
+          ->assertJsonPath('success', false);
+    }
 }

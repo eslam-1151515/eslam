@@ -121,24 +121,48 @@ class Order extends Model
     }
 
     /**
-     * توليد رقم مرجعي عشوائي فريد مكون من 5 أرقام
+     * توليد رقم مرجعي عشوائي فريد مكون من 5 أرقام على مستوى المنصة بالكامل
      */
     public static function generateReferenceNumber()
     {
+        for ($attempt = 0; $attempt < 50; $attempt++) {
+            $referenceNumber = str_pad((string) random_int(10000, 99999), 5, '0', STR_PAD_LEFT);
+            if (!self::withoutGlobalScopes()->where('reference_number', $referenceNumber)->exists()) {
+                return $referenceNumber;
+            }
+        }
+
+        // Fallback إلى 5 خانات hex في حال امتلاء نطاق الـ 5 أرقام
         do {
-            $referenceNumber = str_pad(rand(10000, 99999), 5, '0', STR_PAD_LEFT);
-        } while (self::where('reference_number', $referenceNumber)->exists());
-        
+            $referenceNumber = strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
+        } while (self::withoutGlobalScopes()->where('reference_number', $referenceNumber)->exists());
+
         return $referenceNumber;
     }
 
     /**
-     * إنشاء طلب جديد مع رقم مرجعي
+     * إنشاء طلب جديد مع رقم مرجعي وإعادة المحاولة عند تعارض التزامن
      */
     public static function createWithReference(array $data)
     {
-        $data['reference_number'] = self::generateReferenceNumber();
-        return self::create($data);
+        $maxAttempts = 5;
+
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            $data['reference_number'] = self::generateReferenceNumber();
+
+            try {
+                return self::create($data);
+            } catch (\Illuminate\Database\QueryException $e) {
+                $isDuplicateRef = ($e->getCode() === '23000' || str_contains($e->getMessage(), '1062'))
+                    && str_contains($e->getMessage(), 'reference_number');
+
+                if (!$isDuplicateRef || $attempt === $maxAttempts) {
+                    throw $e;
+                }
+            }
+        }
+
+        throw new \RuntimeException('Failed to generate a unique order reference number.');
     }
 
     protected static function booted()
