@@ -399,9 +399,9 @@ class SaudiMultiCurrencyTest extends TestCase
             'trial_ends_at' => now()->addMonth(),
         ]);
 
-        // Empty enabled_currencies for SAR store must default to ['SAR', 'USD'] without EGP
+        // Empty enabled_currencies defaults strictly to the store base currency (no switcher shown)
         $enabled = $this->currencyService->getTenantEnabledCurrencies($tenant);
-        $this->assertSame(['SAR', 'USD'], $enabled);
+        $this->assertSame(['SAR'], $enabled);
         $this->assertNotContains('EGP', $enabled);
 
         $response = $this->withHeaders(['CF-IPCountry' => 'EG'])
@@ -468,5 +468,72 @@ class SaudiMultiCurrencyTest extends TestCase
         $this->assertStringContainsString('dir="ltr"', $usdHtml);
         $this->assertStringContainsString('unicode-bidi:isolate', $usdHtml);
         $this->assertStringContainsString('$19.99', $usdHtml);
+    }
+
+    public function test_egypt_store_without_custom_enabled_currencies_returns_egp_only(): void
+    {
+        $tenant = Tenant::create([
+            'uuid' => (string) Str::uuid(),
+            'name' => 'متجر مصري عادي',
+            'slug' => 'eg-single-' . Str::lower(Str::random(6)),
+            'email' => 'eg@example.com',
+            'phone' => '01012345678',
+            'country_code' => 'EG',
+            'base_currency' => 'EGP',
+            'wallet_currency' => 'EGP',
+            'enabled_currencies' => null,
+            'is_active' => true,
+        ]);
+
+        $this->assertSame(['EGP'], $this->currencyService->getTenantEnabledCurrencies($tenant));
+    }
+
+    public function test_categories_page_uses_tenant_logo_and_store_name(): void
+    {
+        $tenant = Tenant::create([
+            'uuid' => (string) Str::uuid(),
+            'name' => 'ديجا السعودية',
+            'slug' => 'deja-sa-' . Str::lower(Str::random(6)),
+            'email' => 'deja@example.com',
+            'phone' => '+966501112233',
+            'country_code' => 'SA',
+            'base_currency' => 'SAR',
+            'wallet_currency' => 'USD',
+            'enabled_currencies' => ['SAR', 'USD'],
+            'is_active' => true,
+        ]);
+
+        \App\Models\Setting::set('logo', 'settings/deja_custom_logo.png', 'general', $tenant->id);
+        \App\Models\Setting::set('store_name', 'ديجا السعودية', 'general', $tenant->id);
+
+        $response = $this->get('http://' . $tenant->slug . '.fastorder.test/shop/categories.html');
+        $response->assertStatus(200);
+        $html = $response->getContent();
+
+        $this->assertStringContainsString('settings/deja_custom_logo.png', $html);
+        $this->assertStringNotContainsString('/images/logo.png', $html);
+        $this->assertStringContainsString('ديجا السعودية', $html);
+        $this->assertStringNotContainsString('<span>Store</span>', $html);
+    }
+
+    public function test_shop_templates_have_no_utf8_bom(): void
+    {
+        $dir = resource_path('views/shop');
+        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir));
+        $filesWithBom = [];
+
+        foreach ($iterator as $file) {
+            if (!$file->isFile()) continue;
+            $name = $file->getFilename();
+            if (!str_ends_with($name, '.html') && !str_ends_with($name, '.blade.php')) continue;
+            $handle = fopen($file->getPathname(), 'rb');
+            $head = fread($handle, 3);
+            fclose($handle);
+            if ($head === "\xEF\xBB\xBF") {
+                $filesWithBom[] = $file->getPathname();
+            }
+        }
+
+        $this->assertEmpty($filesWithBom, 'Found UTF-8 BOM in: ' . implode(', ', $filesWithBom));
     }
 }

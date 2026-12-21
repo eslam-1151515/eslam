@@ -77,11 +77,7 @@ class CurrencyService
         $base = $tenant ? $this->normalizeCurrency($tenant->base_currency) : self::DEFAULT_CURRENCY;
 
         if (!$tenant || empty($tenant->enabled_currencies) || !is_array($tenant->enabled_currencies)) {
-            return match ($base) {
-                'SAR' => ['SAR', 'USD'],
-                'USD' => ['USD', 'SAR'],
-                default => ['EGP', 'SAR', 'USD'],
-            };
+            return [$base];
         }
 
         $enabled = array_values(array_filter(array_map(

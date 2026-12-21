@@ -593,6 +593,30 @@ s0.parentNode.insertBefore(s1,s0);
   }
 
   @media (max-width: 768px) {
+    html, body {
+      max-width: 100% !important;
+      overflow-x: clip !important;
+    }
+    .header-inner {
+      max-width: 100% !important;
+      box-sizing: border-box !important;
+      gap: 8px !important;
+    }
+    .header .brand {
+      min-width: 0 !important;
+      flex-shrink: 1 !important;
+      overflow: hidden !important;
+    }
+    .header .brand span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 155px;
+    }
+    .header .icons {
+      flex-shrink: 0 !important;
+      gap: 6px !important;
+    }
     .hero-slider.banner-layout-single-banner .slider-container {
       border-radius: 12px !important;
     }
@@ -627,9 +651,13 @@ s0.parentNode.insertBefore(s1,s0);
 
         // Dynamically replace store name & logo in body elements if they exist
         $html = preg_replace('/<span id="siteName">.*?<\/span>/i', '<span id="siteName">' . e($storeName) . '</span>', $html);
+        $html = preg_replace('/(<a[^>]*class="[^"]*brand[^"]*"[^>]*>[\s\S]*?<span[^>]*>)\s*Store\s*(<\/span>)/i', '$1' . e($storeName) . '$2', $html);
+        $html = preg_replace('/(<title[^>]*>[^<]*?)\s*-\s*Store\s*(<\/title>)/i', '$1 - ' . e($storeName) . '$2', $html);
+        $html = preg_replace('/(<title[^>]*>)\s*Store\s*(<\/title>)/i', '$1' . e($storeName) . '$2', $html);
         if ($logo) {
             $logoUrl = asset('storage/' . $logo);
             $html = preg_replace('/(<img id="siteLogo"[^>]*src=")[^"]*("[^>]*>)/i', '$1' . e($logoUrl) . '$2', $html);
+            $html = preg_replace('/(src=["\'])\/images\/logo\.png(?:\?[^"\']*)?(["\'])/i', '$1' . e($logoUrl) . '$2', $html);
         }
 
         // Google Analytics

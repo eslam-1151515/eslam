@@ -182,6 +182,9 @@
       var data = json && json.data ? json.data : {};
       // حفظ الـ settings عشان باقي الصفحة تستخدمهم (دمج مع الموجود في head)
       window.__SITE_SETTINGS__ = Object.assign({}, window.__SITE_SETTINGS__ || {}, data);
+      if (typeof window.applySiteBranding === 'function') {
+        window.applySiteBranding(window.__SITE_SETTINGS__);
+      }
       if (window.StoreCurrency && typeof window.StoreCurrency.refreshUI === 'function') {
         window.StoreCurrency.refreshUI();
       }
@@ -407,7 +410,7 @@ window.StoreCurrency = (function() {
     USD: { code: 'USD', flag: '🇺🇸', symbol: '$',   name_ar: 'دولار',      name_en: 'USD', decimals: 2 },
     EGP: { code: 'EGP', flag: '🇪🇬', symbol: 'ج.م', name_ar: 'جنيه مصري',  name_en: 'EGP', decimals: 0 },
   };
-  const SAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1124.14 1256.39" fill="currentColor" style="display:inline-block;width:0.95em;height:0.95em;vertical-align:-0.12em;" aria-label="ر.س" role="img"><path d="M699.62,1113.02h0c-20.06,44.48-33.32,92.75-38.4,143.37l424.51-90.24c20.06-44.47,33.31-92.75,38.4-143.37l-424.51,90.24Z"/><path d="M1085.73,895.8c20.06-44.47,33.32-92.75,38.4-143.37l-330.68,70.33v-135.2l292.27-62.11c20.06-44.47,33.32-92.75,38.4-143.37l-330.68,70.27V66.13c-50.67,28.45-95.67,66.32-132.25,110.99v403.35l-132.25,28.11V0c-50.67,28.44-95.67,66.32-132.25,110.99v525.69l-295.91,62.88c-20.06,44.47-33.33,92.75-38.42,143.37l334.33-71.05v170.26l-358.3,76.14c-20.06,44.47-33.32,92.75-38.4,143.37l375.04-79.7c30.53-6.35,56.77-24.4,73.83-49.24l68.78-101.97v-.02c7.14-10.55,11.3-23.27,11.3-36.97v-149.98l132.25-28.11v270.4l424.53-90.28Z"/></svg>';
+  const SAR_SVG = '<svg class="sar-symbol-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1124.14 1256.39" fill="currentColor" style="display:inline-block;width:0.95em;height:0.95em;vertical-align:-0.12em;" aria-label="ر.س" role="img"><path d="M699.62,1113.02h0c-20.06,44.48-33.32,92.75-38.4,143.37l424.51-90.24c20.06-44.47,33.31-92.75,38.4-143.37l-424.51,90.24Z"/><path d="M1085.73,895.8c20.06-44.47,33.32-92.75,38.4-143.37l-330.68,70.33v-135.2l292.27-62.11c20.06-44.47,33.32-92.75,38.4-143.37l-330.68,70.27V66.13c-50.67,28.45-95.67,66.32-132.25,110.99v403.35l-132.25,28.11V0c-50.67,28.44-95.67,66.32-132.25,110.99v525.69l-295.91,62.88c-20.06,44.47-33.33,92.75-38.42,143.37l334.33-71.05v170.26l-358.3,76.14c-20.06,44.47-33.32,92.75-38.4,143.37l375.04-79.7c30.53-6.35,56.77-24.4,73.83-49.24l68.78-101.97v-.02c7.14-10.55,11.3-23.27,11.3-36.97v-149.98l132.25-28.11v270.4l424.53-90.28Z"/></svg>';
 
   const STORAGE_KEY = 'store_currency_' + (window.location.hostname || 'default');
 
@@ -423,9 +426,10 @@ window.StoreCurrency = (function() {
   function getEnabledCurrencies() {
     const list = getSettings().enabled_currencies;
     if (Array.isArray(list) && list.length > 0) {
-      return list.map(c => String(c).toUpperCase()).filter(c => !!META[c]);
+      const clean = list.map(c => String(c).toUpperCase()).filter(c => !!META[c]);
+      if (clean.length > 0) return clean;
     }
-    return ['SAR', 'USD', 'EGP'];
+    return [getBaseCurrency()];
   }
 
   function getActiveCurrency() {
@@ -568,14 +572,43 @@ window.StoreCurrency = (function() {
     });
   }
 
+  function ensureCurrencyStyles() {
+    if (document.getElementById('currencyGlobalStyles')) return;
+    const st = document.createElement('style');
+    st.id = 'currencyGlobalStyles';
+    st.textContent = `
+      .sar-symbol-svg { display: inline-block !important; width: 0.95em !important; height: 0.95em !important; vertical-align: -0.12em !important; flex-shrink: 0 !important; }
+      #mobileCurrencyTopbar { display: none; width: 100%; height: 34px; align-items: center; justify-content: center; gap: 8px; padding: 0 12px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; box-sizing: border-box; z-index: 60; }
+      #mobileCurrencyTopbar .currency-option-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; color: #334155; font-family: inherit; font-size: 0.75rem; font-weight: 700; cursor: pointer; line-height: 1; white-space: nowrap; }
+      #mobileCurrencyTopbar .currency-option-btn.active { background: #0f172a; border-color: #0f172a; color: #fff; }
+      #mobileCurrencySwitcher .currency-option-btn.active { background: #0f172a !important; border-color: #0f172a !important; color: #fff !important; }
+      #headerCurrencySwitcher .currency-option-btn.active { background: #f1f5f9 !important; }
+      @media (max-width: 900px) {
+        #headerCurrencySwitcher { display: none !important; }
+        #mobileCurrencyTopbar { display: flex !important; }
+        .header .nav.open #mobileCurrencySwitcher { display: flex !important; }
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
   function refreshUI() {
+    ensureCurrencyStyles();
     const active = getActiveCurrency();
     const meta = META[active] || META.EGP;
     document.querySelectorAll('.currency-current-label').forEach(el => {
       el.innerHTML = `${meta.flag} <span>${meta.symbol}</span>`;
     });
     document.querySelectorAll('.currency-option-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.currency === active);
+      const isAct = btn.dataset.currency === active;
+      btn.classList.toggle('active', isAct);
+      if (btn.closest('#headerCurrencySwitcher')) {
+        btn.style.background = isAct ? '#f1f5f9' : 'transparent';
+      } else if (btn.closest('#mobileCurrencyTopbar') || btn.closest('#mobileCurrencySwitcher')) {
+        btn.style.background = isAct ? '#0f172a' : '#fff';
+        btn.style.borderColor = isAct ? '#0f172a' : '#cbd5e1';
+        btn.style.color = isAct ? '#fff' : '#0f172a';
+      }
     });
     updateDomPrices();
   }
@@ -607,12 +640,41 @@ window.StoreCurrency = (function() {
   }
 
   function injectSwitchers() {
+    ensureCurrencyStyles();
     const enabled = getEnabledCurrencies();
-    if (enabled.length <= 1) return;
+    const existingTopbar = document.getElementById('mobileCurrencyTopbar');
+    const existingHeader = document.getElementById('headerCurrencySwitcher');
+    const existingMobile = document.getElementById('mobileCurrencySwitcher');
+    if (enabled.length <= 1) {
+      if (existingTopbar) existingTopbar.remove();
+      if (existingHeader) existingHeader.remove();
+      if (existingMobile) existingMobile.remove();
+      return;
+    }
     const active = getActiveCurrency();
     const activeMeta = META[active] || META.EGP;
 
-    // 1. Header switcher inside .icons (or .header-inner)
+    // 0. Clean slim mobile topbar inserted BEFORE <header> (never inside <header>)
+    const headerEl = document.querySelector('header.header') || document.querySelector('.header');
+    if (headerEl && headerEl.parentNode && !document.getElementById('mobileCurrencyTopbar')) {
+      const topBar = document.createElement('div');
+      topBar.id = 'mobileCurrencyTopbar';
+      topBar.setAttribute('aria-label', 'تغيير العملة');
+      topBar.innerHTML = enabled.map(c => {
+        const m = META[c];
+        return `<button type="button" class="currency-option-btn ${c === active ? 'active' : ''}" data-currency="${c}">${m.flag} <span>${m.symbol}</span></button>`;
+      }).join('');
+      headerEl.parentNode.insertBefore(topBar, headerEl);
+      topBar.querySelectorAll('.currency-option-btn').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          switchCurrency(opt.dataset.currency);
+        });
+      });
+    }
+
+    // 1. Desktop header switcher inside .icons (hidden on <=900px via CSS)
     const iconsWrap = document.querySelector('.header .icons');
     if (iconsWrap && !document.getElementById('headerCurrencySwitcher')) {
       const wrap = document.createElement('div');
@@ -1935,6 +1997,42 @@ if (document.readyState === 'loading') {
   adjustBrandFontSize();
 }
 window.adjustBrandFontSize = adjustBrandFontSize;
+
+// ======================================
+// Dynamic Storefront Branding (Logo & Store Name across ALL pages)
+// ======================================
+function applySiteBranding(settings) {
+  const s = settings || window.__SITE_SETTINGS__ || {};
+  if (s.logo_url) {
+    document.querySelectorAll('img#siteLogo, img.site-logo, .brand img').forEach(function (el) {
+      if (el.getAttribute('src') !== s.logo_url) {
+        el.src = s.logo_url;
+      }
+      if (s.store_name) {
+        el.alt = s.store_name;
+      }
+    });
+  }
+  if (s.store_name) {
+    document.querySelectorAll('#siteName, .site-name, .brand span:first-of-type').forEach(function (el) {
+      const txt = (el.textContent || '').trim();
+      if (!txt || txt === 'Store' || el.id === 'siteName' || el.classList.contains('site-name')) {
+        el.textContent = s.store_name;
+      }
+    });
+    if (document.title && /(^|\s|-\s*)Store\s*$/i.test(document.title)) {
+      document.title = document.title.replace(/Store\s*$/i, s.store_name);
+    }
+    if (typeof adjustBrandFontSize === 'function') adjustBrandFontSize();
+  }
+}
+window.applySiteBranding = applySiteBranding;
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', function () { applySiteBranding(); });
+} else {
+  applySiteBranding();
+}
 
 // ======================================
 // Realtime Abandoned Cart Auto-Capture & Recovery Module
