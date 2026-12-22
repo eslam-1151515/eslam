@@ -130,6 +130,7 @@ html,body{margin:0;padding:0;font-family:var(--font-family);background:#f8fafc;c
   display: flex !important;
   align-items: center !important;
   gap: 8px !important;
+  overflow: visible !important;
 }
 .icon-round {
   display: inline-flex;
@@ -162,8 +163,8 @@ html,body{margin:0;padding:0;font-family:var(--font-family);background:#f8fafc;c
 }
 #cartCount {
   position: absolute;
-  top: -4px;
-  inset-inline-end: -4px;
+  top: -3px;
+  inset-inline-end: -3px;
   display: none;
   min-width: 18px;
   height: 18px;
@@ -716,10 +717,13 @@ html,body{margin:0;padding:0;font-family:var(--font-family);background:#f8fafc;c
 /* Mobile nav */
 @media(max-width:768px){
 	.header{position:sticky;top:0;z-index:50}
+	header.container.header{display:flex !important; align-items:center !important; justify-content:space-between !important; gap:10px !important; padding:10px 14px !important;}
 	.menu-toggle{display:flex}
 	.header-inner{display:flex !important; align-items:center !important; justify-content:space-between !important; width:100% !important; padding:10px 14px !important;}
 	.brand{order:1 !important; margin-inline-start:0 !important; margin-inline-end:auto !important;}
-	.icons{order:2 !important; margin-inline-start:auto !important; display:flex !important; align-items:center !important; gap:8px !important;}
+	.icons{order:2 !important; margin-inline-start:auto !important; display:flex !important; align-items:center !important; gap:8px !important; overflow:visible !important;}
+	main table{max-width:100%;}
+	.card{min-width:0;}
 	.nav{position:fixed;top:64px;right:0;left:0;background:#fff;border-top:1px solid #e5e7eb;flex-direction:column;padding:10px 16px;gap:8px;display:none;z-index:99;}
 	.nav.open{display:flex}
 	.nav a{width:100%}

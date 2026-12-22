@@ -467,11 +467,11 @@
                                 <label class="pay-opt {{ $isSelected ? 'selected' : '' }}" id="opt-{{ $gwId }}" onclick="selectPayment('{{ $gwId }}', this)">
                                     <input type="radio" name="payment_method" value="{{ $gwId }}" {{ $isSelected ? 'checked' : '' }}>
                                     <div class="pay-icon">{{ $icon }}</div>
-                                    <div class="pay-info" style="flex: 1;">
-                                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                                    <div class="pay-info" style="flex: 1; min-width: 0;">
+                                        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px;">
                                             <h4>{{ $title }}</h4>
                                             @if($badge)
-                                                <img src="{{ $badge }}" alt="{{ $gwId }}" style="height: 18px; max-width: 110px; object-fit: contain;">
+                                                <img src="{{ $badge }}" alt="{{ $gwId }}" style="height: 18px; max-width: 110px; object-fit: contain; flex-shrink: 0;">
                                             @endif
                                         </div>
                                         <p>{{ $desc }}</p>

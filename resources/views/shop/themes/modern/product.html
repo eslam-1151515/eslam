@@ -9,29 +9,31 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/shop/styles.css?v=20260812_V999">
+  <link rel="stylesheet" href="/shop/styles.css?v=20261222_1">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 </head>
 
 <body>
-  <header class="container header">
-    <a href="/shop/index.html" class="brand" style="text-decoration:none;color:inherit">
-      <img id="siteLogo" src="/images/logo.png?v=202604031" alt="Store"
-        onerror="this.src='https://dummyimage.com/48x48/111827/ffffff&text=K'" />
-      <span id="siteName">Store</span>
-    </a>
-    <button class="menu-toggle" aria-label="القائمة"><span></span><span></span><span></span></button>
-    <div class="icons">
-      <a href="#" class="icon-round search-trigger" title="بحث" aria-label="بحث"><i class="fa fa-search"></i></a>
-      <a id="cartIcon" class="icon-round" href="/shop/cart.html" title="السلة" aria-label="السلة"><i
-          class="fa fa-shopping-cart"></i><span id="cartCount"></span></a>
+  <header class="header">
+    <div class="container header-inner">
+      <a href="/shop/index.html" class="brand" style="text-decoration:none;color:inherit">
+        <img id="siteLogo" src="/images/logo.png?v=202604031" alt="Store"
+          onerror="this.src='https://dummyimage.com/48x48/111827/ffffff&text=K'" />
+        <span id="siteName">Store</span>
+      </a>
+      <nav class="nav">
+        <a href="/shop/index.html">الرئيسية</a>
+        <a href="/shop/categories.html">الأقسام</a>
+        <a href="/shop/products.html">المنتجات</a>
+        <a style="display:none !important;" href="/shop/contact.html">اتصل بنا</a>
+      </nav>
+      <div class="icons">
+        <a href="#" class="icon-round search-trigger" title="بحث" aria-label="بحث"><i class="fa fa-search"></i></a>
+        <a id="cartIcon" class="icon-round" href="/shop/cart.html" title="السلة" aria-label="السلة"><i
+            class="fa fa-shopping-cart"></i><span id="cartCount"></span></a>
+        <button class="menu-toggle" aria-label="القائمة"><span></span><span></span><span></span></button>
+      </div>
     </div>
-    <nav class="nav">
-      <a href="/shop/index.html">الرئيسية</a>
-      <a href="/shop/categories.html">الأقسام</a>
-      <a href="/shop/products.html">المنتجات</a>
-      <a style="display:none !important;" href="/shop/contact.html">اتصل بنا</a>
-    </nav>
   </header>
 
   <main class="container">
@@ -168,6 +170,53 @@
 
       body {
         padding-bottom: 80px;
+      }
+
+      main.container {
+        padding: 10px 10px !important;
+      }
+
+      .p-gallery-card,
+      .p-info-card {
+        padding: 12px !important;
+      }
+
+      #inlineCheckoutSection {
+        padding: 14px 12px !important;
+        margin: 1.25rem 0 !important;
+        border-radius: 14px !important;
+      }
+
+      #quickCheckoutSummary {
+        padding: 10px 12px !important;
+      }
+
+      .bundle-option {
+        padding: 10px 10px !important;
+        gap: 6px 10px !important;
+      }
+
+      .variant-group {
+        padding: 10px !important;
+      }
+
+      .variant-btn {
+        padding: 7px 12px !important;
+        font-size: 0.85rem !important;
+      }
+
+      #productRoot table,
+      .desc-list table {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        border-collapse: collapse;
+      }
+
+      #crossSellSection {
+        padding: 14px 12px !important;
       }
     }
 
@@ -1061,6 +1110,26 @@
 
       // Show stock status initially
       updateStockIndicator();
+      // Auto-hide sticky buy bar when inline checkout section is visible on mobile
+      (function() {
+        const stickyBar = document.querySelector('.sticky-buy-bar');
+        const inlineSec = document.getElementById('inlineCheckoutSection');
+        if (stickyBar && inlineSec && typeof IntersectionObserver !== 'undefined') {
+          if (window.__stickyBuyObserver) {
+            try { window.__stickyBuyObserver.disconnect(); } catch (e) {}
+          }
+          window.__stickyBuyObserver = new IntersectionObserver(function(entries) {
+            entries.forEach(function(entry) {
+              if (entry.isIntersecting) {
+                stickyBar.classList.add('hidden-sticky');
+              } else {
+                stickyBar.classList.remove('hidden-sticky');
+              }
+            });
+          }, { threshold: 0.08 });
+          window.__stickyBuyObserver.observe(inlineSec);
+        }
+      })();
       // Apply out-of-stock strikethrough on load before any selection
       if (window.updateVariantAvailability) {
         const bundleInput = document.querySelector('input[name="bundle_tier"]:checked');
@@ -1911,18 +1980,37 @@
 
             var item = document.createElement('div');
             item.className = 'quick-pay-option ' + (isSelected ? 'selected' : '');
-            item.style.cssText = 'border: 2px solid ' + (isSelected ? '#4f46e5' : '#e2e8f0') + '; background: ' + (isSelected ? '#f5f3ff' : '#ffffff') + '; border-radius: 12px; padding: 10px 14px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; transition: all 0.2s ease;';
+            item.style.cssText = 'border: 2px solid ' + (isSelected ? '#4f46e5' : '#e2e8f0') + '; background: ' + (isSelected ? '#f5f3ff' : '#ffffff') + '; border-radius: 12px; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; transition: all 0.2s ease;';
 
             var isCod = gw.provider === 'cod';
-            var iconHtml = isCod
-              ? '<span style="font-size: 1.25rem;">💵</span>'
-              : '<div style="display: flex; align-items: center; gap: 4px;"><img src="/images/payments/cards_meeza_badge.svg" style="height: 18px;" alt="Cards" /><img src="/images/payments/wallets_badge.svg" style="height: 18px;" alt="Wallets" /></div>';
+            var badgesHtml = '';
+            if (!isCod) {
+              var prov = String(gw.provider || '').toLowerCase();
+              if (prov === 'moyasar') {
+                badgesHtml = '<img src="/images/payments/moyasar.svg" style="height: 18px; max-width: 100%; width: auto; object-fit: contain;" alt="Moyasar" />';
+              } else if (prov === 'tap') {
+                badgesHtml = '<img src="/images/payments/tap.svg" style="height: 18px; max-width: 100%; width: auto; object-fit: contain;" alt="Tap" />';
+              } else if (prov === 'tamara') {
+                badgesHtml = '<img src="/images/payments/tamara.svg" style="height: 18px; max-width: 100%; width: auto; object-fit: contain;" alt="Tamara" />';
+              } else if (prov === 'tabby') {
+                badgesHtml = '<img src="/images/payments/tabby.svg" style="height: 18px; max-width: 100%; width: auto; object-fit: contain;" alt="Tabby" />';
+              } else if (prov === 'fawry') {
+                badgesHtml = '<img src="/images/payments/fawry.svg" style="height: 18px; max-width: 100%; width: auto; object-fit: contain;" alt="Fawry" />';
+              } else {
+                badgesHtml = '<img src="/images/payments/cards_meeza_badge.svg" style="height: 18px; max-width: 100%; width: auto; object-fit: contain;" alt="Cards" /><img src="/images/payments/wallets_badge.svg" style="height: 18px; max-width: 100%; width: auto; object-fit: contain;" alt="Wallets" />';
+              }
+            }
 
-            item.innerHTML = '<div style="display: flex; align-items: center; gap: 10px;">' +
-              '<input type="radio" name="_pay_choice" value="' + gw.provider + '" ' + (isSelected ? 'checked' : '') + ' style="accent-color: #4f46e5; width: 18px; height: 18px; cursor: pointer;" />' +
-              '<div><div style="font-weight: 700; font-size: 0.95rem; color: #1e293b;">' + gw.display_name + '</div>' +
-              (gw.display_description ? '<div style="font-size: 0.8rem; color: #64748b; margin-top: 2px;">' + gw.display_description + '</div>' : '') +
-              '</div></div>' + iconHtml;
+            item.innerHTML =
+              '<div style="display: flex; align-items: flex-start; gap: 10px; width: 100%;">' +
+                '<input type="radio" name="_pay_choice" value="' + gw.provider + '" ' + (isSelected ? 'checked' : '') + ' style="accent-color: #4f46e5; width: 18px; height: 18px; min-width: 18px; margin-top: 2px; flex-shrink: 0; cursor: pointer;" />' +
+                '<div style="flex: 1; min-width: 0;">' +
+                  '<div style="font-weight: 700; font-size: 0.92rem; color: #1e293b; line-height: 1.35;">' + gw.display_name + '</div>' +
+                  (gw.display_description ? '<div style="font-size: 0.78rem; color: #64748b; margin-top: 2px; line-height: 1.45; word-break: break-word;">' + gw.display_description + '</div>' : '') +
+                '</div>' +
+                (isCod ? '<span style="font-size: 1.2rem; flex-shrink: 0;">💵</span>' : '') +
+              '</div>' +
+              (badgesHtml ? '<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-right: 28px;">' + badgesHtml + '</div>' : '');
 
             item.onclick = function() {
               document.querySelectorAll('.quick-pay-option').forEach(function(el) {
