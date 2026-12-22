@@ -15,6 +15,7 @@ class StorefrontSalesAiService
     private const MAX_TOOL_ROUNDS = 5;
     private const HISTORY_LIMIT = 14;
     private const MAX_MESSAGE_LENGTH = 500;
+    private const PERSONA_ROTATION_HOURS = 2;
 
     public function __construct(
         private readonly VertexAiService $vertexAi,
@@ -63,7 +64,34 @@ class StorefrontSalesAiService
         $customNamesRaw = Setting::get('sales_chat_persona_names', '["سارة","سعاد","زينب"]', $tenant->id);
         $customNames = is_array($customNamesRaw) ? $customNamesRaw : (json_decode((string) $customNamesRaw, true) ?: []);
         $personas = StorefrontSalesDialectResolver::getPersonasForTenant($tenant->id, $customNames);
-        $chosen = $personas[array_rand($personas)];
+
+        // تثبيت نفس البائعة طالما لم تمر ساعتان منذ آخر محادثة لنفس الزائر
+        $previous = StorefrontAiConversation::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('visitor_token', $cleanToken)
+            ->latest('id')
+            ->first();
+
+        $chosen = null;
+        if ($previous) {
+            $lastActivity = $previous->last_message_at ?? $previous->updated_at ?? $previous->created_at;
+            if ($lastActivity && $lastActivity->gt(now()->subHours(self::PERSONA_ROTATION_HOURS))) {
+                $chosen = [
+                    'name' => $previous->persona_name,
+                    'avatar' => $previous->persona_avatar ?: ($personas[0]['avatar'] ?? '/images/sales-avatars/sara.jpg'),
+                ];
+            } elseif (count($personas) > 1) {
+                // بعد مرور ساعتين نفضّل اختيار اسم مختلف عن المحادثة السابقة
+                $alternatives = array_values(array_filter($personas, fn ($p) => $p['name'] !== $previous->persona_name));
+                if (!empty($alternatives)) {
+                    $chosen = $alternatives[array_rand($alternatives)];
+                }
+            }
+        }
+
+        if (!$chosen) {
+            $chosen = $personas[array_rand($personas)];
+        }
 
         return StorefrontAiConversation::create([
             'tenant_id' => $tenant->id,
@@ -432,21 +460,32 @@ class StorefrontSalesAiService
             $mergedUi['images'] = collect($mergedUi['images'])->unique('url')->take(6)->values()->all();
         }
 
-        // صمام أمان: لو الموديل رد بدون استدعاء أداة رغم إن نية العميلة واضحة لعرض المنتجات
-        if (empty($mergedUi['products']) && empty($mergedUi['images']) && empty($executedTools) && $this->shouldAutoAttachProducts($cleanText)) {
+        // صمام أمان: لو الموديل رد بدون استدعاء أداة رغم إن نية العميلة واضحة لعرض المنتجات أو طلب أوردر عام
+        $isOrderIntentOnly = empty($cartItems) && $this->isOrderIntentWithoutProduct($cleanText);
+        if (empty($mergedUi['products']) && empty($mergedUi['images']) && empty($executedTools) && ($isOrderIntentOnly || $this->shouldAutoAttachProducts($cleanText))) {
             $isBest = $this->isBestsellersQuery($cleanText);
-            $autoArgs = [
-                'query' => $this->extractQuickProductQuery($cleanText),
-                'limit' => $isBest ? 3 : 4,
-            ];
-            if ($isBest) {
-                $autoArgs['sort_by'] = 'bestsellers';
-            } elseif ($this->isOffersQuery($cleanText)) {
-                $autoArgs['only_offers'] = true;
+            if ($isOrderIntentOnly) {
+                $autoArgs = [
+                    'query' => '',
+                    'sort_by' => 'bestsellers',
+                    'limit' => 1,
+                ];
+                $takeLimit = 1;
+            } else {
+                $autoArgs = [
+                    'query' => $this->extractQuickProductQuery($cleanText),
+                    'limit' => $isBest ? 3 : 4,
+                ];
+                if ($isBest) {
+                    $autoArgs['sort_by'] = 'bestsellers';
+                } elseif ($this->isOffersQuery($cleanText)) {
+                    $autoArgs['only_offers'] = true;
+                }
+                $takeLimit = $isBest ? 3 : 4;
             }
             $autoSearch = $this->toolExecutor->execute($tenant, 'search_products', $autoArgs);
             if (!empty($autoSearch['ui']['products'])) {
-                $mergedUi['products'] = collect($autoSearch['ui']['products'])->unique('id')->take($isBest ? 3 : 4)->values()->all();
+                $mergedUi['products'] = collect($autoSearch['ui']['products'])->unique('id')->take($takeLimit)->values()->all();
             }
         }
 
@@ -656,6 +695,7 @@ class StorefrontSalesAiService
 قاعدة "اعرضي الأول وبعدين اسألي" (أهم قاعدة بيعية — ممنوع مخالفتها):
 - ممنوع نهائياً الأسئلة البيروقراطية أو المماطلة مثل: "وضحيلي قصدك إيه باللي عندك؟" أو "تحبي تشوفي أقسام ولا منتجات؟" أو كلمة "يا فندم".
 - لو العميلة قالت "إيه العروض والخصومات؟" / "وش العروض والخصومات؟" / "فيه عروض؟" -> استدعي فوراً أداة `search_products` بـ `only_offers: true`، واعرضي المنتجات اللي عليها عروض فعلاً مع ذكر **نسبة الخصم الحقيقية** لكل منتج (مثلاً: "عليه خصم 40% — بـ 180 بدل 300").
+- لو العميل قال "عايزة أعمل أوردر" / "أبغى أطلب الآن" / "عايز أعمل أوردر" بدون ما يحدد منتج معين (والسلة فارغة) -> ممنوع تردي رد فاضي زي "تحبي تطلبي إيه من منتجاتنا؟" وممنوع استخدام كلمة "يا فندم"! استدعي فوراً `search_products` بـ `sort_by: "bestsellers"` و `limit: 1` لعرض **منتج واحد فقط** عشان ما تلخبطيهوش. اعملي له سيلز شاطر على المنتج ده: اذكري سعره ونسبة الخصم، واقترحي عليه ياخد كمية أكبر (زي 3 قطع أو 4 قطع حسب `price_tiers` / عروض الكميات المتاحة للمنتج عشان يوفر أكتر)، واختمي الرد بجملة لطيفة: "ولو عايزة منتج تاني غيره قوليلي وأوريهولك فوراً!" (أو باللهجة السعودية للمتجر السعودي).
 - لو العميل سأل عن "الأكثر مبيعاً" أو "الأكثر طلباً" -> استدعي فوراً `search_products` بـ `sort_by: "bestsellers"` و `limit: 3` (عشان يظهر له أفضل 1 إلى 3 منتجات فقط مش كل المتجر). وفي ردك وضّحي بوضوح إن المنتج ده هو الأكثر طلباً ومبيعاً عندنا واشرحي ليه الناس بتحبه (زي الخصم أو الخامة أو تعدد الأكواد) ثم اسأليه تحب تشوف ألوانه أو تطلبه.
 - لو العميلة قالت "وريني اللي عندك" / "عندكم إيه" / "المتجر فيه إيه" -> استدعي فوراً أداة `search_products` (بـ `query: ""`) عشان تظهر لها كروت المنتجات بصورها وأسعارها جوه الشات، واذكري أبرز الموديلات بلهجة دافئة ثم اسأليها إيه أكتر موديل عجبها.
 - لو العميلة سألت عن سعر كمية زي "لو أخدت اتنين طرحة يبقي بكام؟" -> استدعي فوراً `search_products` (بكلمة مناسبة مثل "طرح") أو `get_product_details`، واحسبي لها السعر الحقيقي بناءً على `price_tiers` (عروض الكميات) أو سعر القطعتين للمنتجات الفعلية واعرضي لها الكروت فوراً مع توضيح التوفير.
@@ -685,6 +725,25 @@ class StorefrontSalesAiService
 - {$cartSummary}
 {$extra}
 PROMPT;
+    }
+
+    private function isOrderIntentWithoutProduct(string $userText): bool
+    {
+        $normalized = mb_strtolower(trim($userText));
+        $normalized = str_replace(['أ', 'إ', 'آ'], 'ا', $normalized);
+        $normalized = str_replace('ة', 'ه', $normalized);
+
+        $phrases = [
+            'عايزه اعمل اوردر', 'عايز اعمل اوردر', 'اعمل اوردر', 'اعمل طلب', 'عايزه اطلب', 'عايز اطلب',
+            'ابغي اطلب', 'ابي اطلب', 'ابغي اعمل طلب', 'اريد ان اطلب', 'عايزه اشتري', 'عايز اشتري',
+        ];
+        foreach ($phrases as $p) {
+            if (str_contains($normalized, $p)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isBestsellersQuery(string $userText): bool

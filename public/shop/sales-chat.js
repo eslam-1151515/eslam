@@ -688,6 +688,10 @@
       .then(function (r) { return r.json(); })
       .then(function (data) {
         if (data && data.enabled) {
+          if (data.visitor_token) {
+            state.visitorToken = data.visitor_token;
+            try { localStorage.setItem(TOKEN_KEY, data.visitor_token); } catch (e) {}
+          }
           state.config = data;
           state.messages = data.messages || [];
           if (state.open) renderWindowShell();
@@ -705,6 +709,10 @@
       .then(function (data) {
         state.loaded = true;
         if (data && data.enabled) {
+          if (data.visitor_token) {
+            state.visitorToken = data.visitor_token;
+            try { localStorage.setItem(TOKEN_KEY, data.visitor_token); } catch (e) {}
+          }
           state.config = data;
           state.messages = data.messages || [];
           root.style.setProperty('--os-sc-accent', state.config.accent_color || '#e11d48');

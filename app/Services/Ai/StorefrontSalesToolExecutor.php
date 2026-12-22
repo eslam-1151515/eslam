@@ -1767,6 +1767,7 @@ class StorefrontSalesToolExecutor
             'price_before' => $priceBefore > $price ? $priceBefore : null,
             'discount_percent' => $discountPercent,
             'has_tier_offer' => $hasTierOffer,
+            'price_tiers' => $this->normalizePriceTiers($product),
             'on_sale' => ($discountPercent !== null && $discountPercent > 0) || $hasTierOffer,
             'currency' => $dialectMeta['currency'],
             'currency_symbol' => $dialectMeta['currency_symbol'],

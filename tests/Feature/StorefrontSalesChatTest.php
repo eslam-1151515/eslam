@@ -831,4 +831,90 @@ class StorefrontSalesChatTest extends TestCase
         $this->assertCount(3, $autoRes['result']['products']);
         $this->assertSame($products[3]->id, $autoRes['result']['products'][0]['id']);
     }
+
+    public function test_persona_stays_same_on_reset_within_two_hours_and_rotates_after_timeout(): void
+    {
+        $tenant = $this->makeTenant('persona-sticky-store', 'EGP', 'EG');
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+
+        $first = $service->getInitState($tenant, 'v_sticky_1', '5.5.5.5');
+        $firstPersona = $first['persona_name'];
+        $firstAvatar = $first['persona_avatar'];
+
+        // إعادة تعيين المحادثة خلال أقل من ساعتين -> تثبيت نفس الشخصية والأفاتار
+        $resetSoon = $service->startNewConversation($tenant, 'v_sticky_1', '5.5.5.5');
+        $this->assertSame($firstPersona, $resetSoon['persona_name']);
+        $this->assertSame($firstAvatar, $resetSoon['persona_avatar']);
+
+        // بعد مرور أكثر من ساعتين -> يسمح بتغيير الشخصية
+        StorefrontAiConversation::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('visitor_token', 'v_sticky_1')
+            ->update([
+                'last_message_at' => now()->subHours(3),
+                'updated_at' => now()->subHours(3),
+                'created_at' => now()->subHours(3),
+            ]);
+
+        $resetLater = $service->startNewConversation($tenant, 'v_sticky_1', '5.5.5.5');
+        $this->assertNotSame($firstPersona, $resetLater['persona_name']);
+    }
+
+    public function test_order_intent_without_product_pitches_single_hero_product(): void
+    {
+        $tenant = $this->makeTenant('hero-pitch-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'طرح',
+            'name_ar' => 'طرح',
+        ]);
+
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طباقية كابتشوه 3×1',
+            'price' => 350,
+            'price_before' => 350,
+            'price_after' => 200,
+            'price_tiers' => [
+                ['min_qty' => 3, 'price' => 170],
+                ['min_qty' => 4, 'price' => 150],
+            ],
+            'stock' => 20,
+        ]);
+
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'منتج تاني',
+            'price' => 180,
+            'price_after' => 180,
+            'stock' => 15,
+        ]);
+
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $vertexMock->shouldReceive('generateContent')
+            ->once()
+            ->andReturn([
+                'success' => true,
+                'text' => 'يا قمر ده أكتر منتج مطلوب عندنا، إيه رأيك تاخدي 3 قطع عشان توفري أكتر؟ ولو عايزة منتج تاني غيره قوليلي!',
+                'function_calls' => [],
+                'raw_parts' => [],
+                'tokens_in' => 90,
+                'tokens_out' => 30,
+                'model_used' => 'gemini-2.5-flash',
+                'latency_ms' => 120,
+                'error' => null,
+            ]);
+
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+        $res = $service->handleMessage($tenant, 'v_order_pitch', '🛍️ عايزة أعمل أوردر', '6.6.6.6', []);
+
+        $this->assertTrue($res['ok']);
+        $products = $res['message']['rich_payload']['products'] ?? [];
+        $this->assertCount(1, $products);
+        $this->assertTrue($products[0]['is_bestseller'] ?? false);
+        $this->assertNotEmpty($products[0]['price_tiers'] ?? []);
+    }
 }
