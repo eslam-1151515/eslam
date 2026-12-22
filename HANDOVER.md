@@ -1,5 +1,5 @@
 # ملف تسليم المشروع — منصة أوردر سيف (OrderSaif Handover)
-> **تاريخ التحديث:** ديسمبر 2026  
+> **تاريخ التحديث:** 22 ديسمبر 2026  
 > **الإصدار:** الإنتاج الحي (Live Production)  
 > **الموقع الرسمي:** [https://ordersaif.com](https://ordersaif.com)
 
@@ -35,6 +35,7 @@
 | **المنصة الرئيسية واللاندنج** | `https://ordersaif.com` | `http://OrderSaif.localhost:8000` |
 | **تسجيل تاجر جديد** | `https://ordersaif.com/register` | `http://OrderSaif.localhost:8000/register` |
 | **لوحة تحكم السوبر أدمن** | `https://app.ordersaif.com/dashboard` | `http://app.OrderSaif.localhost:8000/dashboard` |
+| **مراقبة المساعد الذكي (قول جزر)** | `https://app.ordersaif.com/ai-assistant` | `http://app.OrderSaif.localhost:8000/ai-assistant` |
 | **دخول السوبر أدمن** | `https://app.ordersaif.com/login` | `http://app.OrderSaif.localhost:8000/login` |
 | **واجهة متجر التاجر** | `https://{slug}.ordersaif.com` | `http://{slug}.OrderSaif.localhost:8000` |
 | **لوحة تحكم التاجر** | `https://{slug}.ordersaif.com/admin/dashboard` | `http://{slug}.OrderSaif.localhost:8000/admin/dashboard` |
@@ -105,6 +106,24 @@
   * الشحن: تفعيل مناطق المملكة الـ 13 بسعر شحن موحد **29 ريال** بدون أي محافظات مصرية.
   * الهوية: لوجو مخصص باسم **«ديچا سعودي»** وبانر مستقل، ونقل منتج الطرحة الكابتشينو 3×1 (ID `#788`) بالصور والأكواد الـ 49 ووصف باللهجة السعودية وشرائح الأسعار من 1 إلى 10 قطع.
 
+### 5. المساعد الذكي للتجار «قول جزر 🥕» (Qol Gazar AI Assistant — تحديث 22 ديسمبر 2026):
+* **المعمارية والربط مع Google Vertex AI:**
+  * الربط المباشر مع نموذج `gemini-2.5-flash` (`thinkingBudget: 0`) عبر [`VertexAiService.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/VertexAiService.php) بمصادقة RS256 JWT مخزنة مؤقتاً (50 دقيقة) مع Fallback تلقائي متعدد المناطق (`global → us-central1 → europe-west4`)، وتفريغ الصوت (`transcribeAudio`).
+  * ملف مفاتيح الخدمة `storage/app/private/google-vertex.json` مستثنى داخل `.gitignore` (لا يُرفع لـ Git أبداً)، ومثبت على خادم الإنتاج في `/home/ordersaif.com/deploy/shared/storage/app/private/google-vertex.json` مع متغيرات `VERTEX_*` داخل `shared/.env`.
+* **المحرك والأدوات وقاعدة المعرفة:**
+  * [`QolGazarService.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/QolGazarService.php): حلقة استدعاء أدوات (حتى 5 جولات)، ذاكرة لآخر 16 رسالة، تحليل الصور المرفقة (Vision)، حماية ضد الهلوسة وإعادة المحاولة الصامتة، وإرجاع المعاملة تلقائياً عند فشل الاتصال بالذكاء الاصطناعي دون خصم من حصة التاجر.
+  * [`QolGazarToolExecutor.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/QolGazarToolExecutor.php): نحو 58 أداة معزولة بالكامل بكل متجر (`tenant_id`) تغطي المنتجات والأسعار والتباينات، الطلبات وتقارير المبيعات والإيرادات (`get_sales_and_revenue_report`) وحساب عروض الأسعار (`calculate_order_quote`)، التحديث الجماعي للمنتجات والشحن، التصنيفات والكوبونات والأب سيل، الثيمات واسترجاع الثيم (`revert_store_theme`)، البيكسلات وإعدادات المتجر، قائمة الحظر، وطلب شحن المحفظة (`submit_wallet_deposit`). كافة عمليات التعديل والكتابة تتطلب موافقة التاجر عبر بطاقة تأكيد صريحة (`pending_confirmation`)، مع حظر تام للحذف الجماعي (`bulk_delete`).
+  * [`QolGazarKnowledgeBase.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/QolGazarKnowledgeBase.php): سياق حي لبيانات المتجر، الدولة والعملة (`EG`/`SA` — `EGP`/`SAR`/`USD`)، الباقات، الشروحات المنشورة (`Tutorial::where('is_published', true)`)، وخريطة روابط لوحة التاجر.
+* **قاعدة البيانات ونقاط النهاية والأمان:**
+  * مايجريشن [`2026_12_22_200000_create_ai_assistant_tables.php`](file:///e:/programing/flutter%20project/ordersaif.com/database/migrations/2026_12_22_200000_create_ai_assistant_tables.php) لثلاثة جداول: `ai_conversations`، `ai_messages` (مع `attachments`)، و`ai_action_logs` وموديلاتها (`AiConversation`, `AiMessage`, `AiActionLog`).
+  * 6 نقاط نهاية للتاجر تحت `/admin/ai-assistant/*` عبر [`AiAssistantController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/Merchant/AiAssistantController.php) (حد 12 رسالة/دقيقة، ضغط الصور تلقائياً حتى 10 صور، ورفع رسائل صوتية)، و3 نقاط نهاية للسوبر أدمن تحت `app.ordersaif.com/ai-assistant/*` عبر [`AiAssistantMonitorController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/SuperAdmin/AiAssistantMonitorController.php).
+  * تحديث [`SecurityHeaders.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Middleware/SecurityHeaders.php) للسماح بالمايكروفون لنفس الأصل (`microphone=(self)`) و `media-src 'self' blob: data:` لتسجيل وتشغيل الرسائل الصوتية.
+* **واجهة التاجر ولوحة مراقبة السوبر أدمن:**
+  * مكوّن [`MerchantAiAssistant.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Components/MerchantAiAssistant.jsx) المدمج في [`MerchantLayout.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Layouts/MerchantLayout.jsx) بأيقونة الجزرة المتحركة `QolGazarAvatar` (حالات `wave`/`idle`/`typing`) وألوان الجزرة الدافئة (برتقالي وأخضر)، ودعم الموبايل (`100dvh`)، وبطاقات التأكيد، وروابط التنقل السريع، وتقييم الردود، وزر دعم الواتساب.
+  * صفحة [`SuperAdmin/AiAssistant/Index.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Pages/SuperAdmin/AiAssistant/Index.jsx) («محادثات قول جزر 🥕») في لوحة السوبر أدمن لمراقبة المحادثات والإحصائيات وسجل الإجراءات وضبط الحدود.
+* **الاختبارات والنشر الحي:**
+  * مجموعة اختبارات شاملة في [`QolGazarAssistantTest.php`](file:///e:/programing/flutter%20project/ordersaif.com/tests/Feature/QolGazarAssistantTest.php) (9 اختبارات / 156 تحققاً — ناجحة بالكامل)، وتم النشر الحي والتحقق من اتصال Vertex AI على الإنتاج (`eslam-vps`، إصدار `20261222175013`).
+
 ---
 
 ## 6. نظام الرفع والتحديث الحي (Zero-Downtime Deployment)
@@ -159,6 +178,9 @@ php artisan route:list --name=main
 
 # بناء ملفات الإنتاج للفرونت إند للتأكد من خلوها من أخطاء الـ Syntax
 npm run build
+
+# تشغيل اختبارات المساعد الذكي (قول جزر)
+php artisan test tests/Feature/QolGazarAssistantTest.php
 ```
 
 ---
@@ -170,7 +192,7 @@ npm run build
 | **Super Admin** | `admin@OrderSaif.test` | `password` | إدارة المنصة بالكامل، الاشتراكات، بوابات الدفع والواتساب |
 | **Merchant Demo** | `merchant@demo.com` | `password` | حساب تاجر تجريبي لاختبار لوحة تحكم المتجر |
 
-> ⚠️ **ملاحظة أمنية:** لا تشارك مفاتيح الـ API أو أسرار الربط (Paymob Secret Key, Meta WhatsApp Token, GitHub Secrets) في مستودعات Git العامة، وحافظ على وجودها داخل لوحة السوبر أدمن وملف `.env` الموجود في مجلد `shared/` بالسيرفر فقط.
+> ⚠️ **ملاحظة أمنية:** لا تشارك مفاتيح الـ API أو أسرار الربط (Paymob Secret Key, Meta WhatsApp Token, GitHub Secrets, Google Vertex AI Service Account `storage/app/private/google-vertex.json`) في مستودعات Git العامة، وحافظ على وجودها داخل لوحة السوبر أدمن وملف `.env` الموجود في مجلد `shared/` بالسيرفر فقط.
 
 ---
 
@@ -178,3 +200,4 @@ npm run build
 - [ ] إضافة مؤشر نسبة التسليم للعميل (Delivery Rate Indicator) في تفاصيل الطلب بناءً على سجل طلبات هاتف العميل السابقة.
 - [ ] دعم ربط الحساب البنكي المباشر والمحفظة لاستقبال مستحقات التجار التلقائية.
 - [ ] إضافة تصدير بوالص الشحن مجمعة بصيغة PDF لشركات الشحن بضغطة زر واحدة.
+- [ ] مراجعة وإصلاح الاختبار الموجود مسبقاً `GhostOrderBlockerTest::test_blocker_is_ignored_when_disabled`.
