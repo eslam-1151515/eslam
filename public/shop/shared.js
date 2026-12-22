@@ -578,14 +578,20 @@ window.StoreCurrency = (function() {
     st.id = 'currencyGlobalStyles';
     st.textContent = `
       .sar-symbol-svg { display: inline-block !important; width: 0.95em !important; height: 0.95em !important; vertical-align: -0.12em !important; flex-shrink: 0 !important; }
-      #mobileCurrencyTopbar { display: none; width: 100%; height: 34px; align-items: center; justify-content: center; gap: 8px; padding: 0 12px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; box-sizing: border-box; z-index: 60; }
-      #mobileCurrencyTopbar .currency-option-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; color: #334155; font-family: inherit; font-size: 0.75rem; font-weight: 700; cursor: pointer; line-height: 1; white-space: nowrap; }
-      #mobileCurrencyTopbar .currency-option-btn.active { background: #0f172a; border-color: #0f172a; color: #fff; }
-      #mobileCurrencySwitcher .currency-option-btn.active { background: #0f172a !important; border-color: #0f172a !important; color: #fff !important; }
+      #headerCurrencySwitcher { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
+      #currencyDropdownBtn { display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 4px !important; height: 32px !important; padding: 4px 8px !important; border-radius: 8px !important; border: 1px solid rgba(0,0,0,0.12) !important; background: rgba(255,255,255,0.95) !important; color: #0f172a !important; font-family: inherit !important; font-size: 0.76rem !important; font-weight: 700 !important; line-height: 1 !important; cursor: pointer !important; white-space: nowrap !important; box-sizing: border-box !important; }
+      #currencyDropdownMenu { display: none; position: absolute; top: calc(100% + 6px); inset-inline-end: 0; min-width: 130px; max-width: calc(100vw - 24px); background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 5px; box-shadow: 0 10px 25px rgba(0,0,0,0.12); z-index: 9999; box-sizing: border-box; }
       #headerCurrencySwitcher .currency-option-btn.active { background: #f1f5f9 !important; }
+      #mobileCurrencySwitcher .currency-option-btn.active { background: #0f172a !important; border-color: #0f172a !important; color: #fff !important; }
+      @media (max-width: 768px) {
+        #currencyDropdownBtn { font-size: 0.68rem !important; padding: 2px 6px !important; height: 28px !important; gap: 3px !important; border-radius: 7px !important; line-height: 1 !important; }
+        .header .icons { gap: 4px !important; flex-shrink: 0 !important; }
+        .header .icons .icon-round { width: 32px !important; height: 32px !important; font-size: 0.82rem !important; }
+        .header .brand img { width: 34px !important; height: 34px !important; }
+        .header .brand span { font-size: 0.92rem !important; max-width: 110px !important; }
+        #currencyDropdownMenu { min-width: 120px !important; inset-inline-end: 0 !important; }
+      }
       @media (max-width: 900px) {
-        #headerCurrencySwitcher { display: none !important; }
-        #mobileCurrencyTopbar { display: flex !important; }
         .header .nav.open #mobileCurrencySwitcher { display: flex !important; }
       }
     `;
@@ -604,7 +610,7 @@ window.StoreCurrency = (function() {
       btn.classList.toggle('active', isAct);
       if (btn.closest('#headerCurrencySwitcher')) {
         btn.style.background = isAct ? '#f1f5f9' : 'transparent';
-      } else if (btn.closest('#mobileCurrencyTopbar') || btn.closest('#mobileCurrencySwitcher')) {
+      } else if (btn.closest('#mobileCurrencySwitcher')) {
         btn.style.background = isAct ? '#0f172a' : '#fff';
         btn.style.borderColor = isAct ? '#0f172a' : '#cbd5e1';
         btn.style.color = isAct ? '#fff' : '#0f172a';
@@ -642,11 +648,9 @@ window.StoreCurrency = (function() {
   function injectSwitchers() {
     ensureCurrencyStyles();
     const enabled = getEnabledCurrencies();
-    const existingTopbar = document.getElementById('mobileCurrencyTopbar');
     const existingHeader = document.getElementById('headerCurrencySwitcher');
     const existingMobile = document.getElementById('mobileCurrencySwitcher');
     if (enabled.length <= 1) {
-      if (existingTopbar) existingTopbar.remove();
       if (existingHeader) existingHeader.remove();
       if (existingMobile) existingMobile.remove();
       return;
@@ -654,27 +658,7 @@ window.StoreCurrency = (function() {
     const active = getActiveCurrency();
     const activeMeta = META[active] || META.EGP;
 
-    // 0. Clean slim mobile topbar inserted BEFORE <header> (never inside <header>)
-    const headerEl = document.querySelector('header.header') || document.querySelector('.header');
-    if (headerEl && headerEl.parentNode && !document.getElementById('mobileCurrencyTopbar')) {
-      const topBar = document.createElement('div');
-      topBar.id = 'mobileCurrencyTopbar';
-      topBar.setAttribute('aria-label', 'تغيير العملة');
-      topBar.innerHTML = enabled.map(c => {
-        const m = META[c];
-        return `<button type="button" class="currency-option-btn ${c === active ? 'active' : ''}" data-currency="${c}">${m.flag} <span>${m.symbol}</span></button>`;
-      }).join('');
-      headerEl.parentNode.insertBefore(topBar, headerEl);
-      topBar.querySelectorAll('.currency-option-btn').forEach(opt => {
-        opt.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          switchCurrency(opt.dataset.currency);
-        });
-      });
-    }
-
-    // 1. Desktop header switcher inside .icons (hidden on <=900px via CSS)
+    // 1. Compact header switcher inside .icons (desktop & mobile)
     const iconsWrap = document.querySelector('.header .icons');
     if (iconsWrap && !document.getElementById('headerCurrencySwitcher')) {
       const wrap = document.createElement('div');
@@ -690,10 +674,10 @@ window.StoreCurrency = (function() {
       }).join('');
 
       wrap.innerHTML = `
-        <button type="button" id="currencyDropdownBtn" class="currency-current-label" aria-label="تغيير العملة" style="display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:10px;border:1px solid rgba(0,0,0,0.12);background:rgba(255,255,255,0.92);color:#0f172a;font-family:inherit;font-size:0.82rem;font-weight:800;cursor:pointer;white-space:nowrap;">
+        <button type="button" id="currencyDropdownBtn" class="currency-current-label" aria-label="تغيير العملة">
           ${activeMeta.flag} <span>${activeMeta.symbol}</span>
         </button>
-        <div id="currencyDropdownMenu" style="display:none;position:absolute;top:calc(100% + 6px);inset-inline-end:0;min-width:150px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:6px;box-shadow:0 10px 25px rgba(0,0,0,0.12);z-index:9999;">
+        <div id="currencyDropdownMenu">
           ${optionsHtml}
         </div>
       `;

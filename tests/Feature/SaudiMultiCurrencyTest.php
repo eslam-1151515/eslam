@@ -536,4 +536,38 @@ class SaudiMultiCurrencyTest extends TestCase
 
         $this->assertEmpty($filesWithBom, 'Found UTF-8 BOM in: ' . implode(', ', $filesWithBom));
     }
+
+    public function test_shared_js_has_no_mobile_currency_topbar_and_saudi_register_defaults_to_sar_only(): void
+    {
+        $sharedJs = file_get_contents(public_path('shop/shared.js'));
+        $this->assertStringNotContainsString('mobileCurrencyTopbar', $sharedJs);
+        $this->assertStringContainsString('#currencyDropdownBtn', $sharedJs);
+
+        SubscriptionPlan::create([
+            'name' => 'Starter',
+            'slug' => 'starter',
+            'price_monthly' => 200,
+            'price_yearly' => 2000,
+            'is_active' => true,
+        ]);
+
+        $slug = 'riyadh-' . Str::lower(Str::random(6));
+        $response = $this->post('http://fastorder.test/register', [
+            'name' => 'تاجر سعودي فردي',
+            'country_code' => 'SA',
+            'phone' => '+966501112233',
+            'store_name' => 'متجر الرياض',
+            'slug' => $slug,
+            'activity' => 'ملابس',
+            'email' => 'sa-single-' . Str::random(6) . '@example.com',
+            'password' => 'Password123!',
+            'password_confirmation' => 'Password123!',
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $tenant = Tenant::where('slug', $slug)->first();
+        $this->assertNotNull($tenant);
+        $this->assertSame('SAR', $tenant->base_currency);
+        $this->assertSame(['SAR'], $tenant->enabled_currencies);
+    }
 }

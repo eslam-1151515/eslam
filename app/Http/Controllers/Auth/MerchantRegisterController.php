@@ -113,8 +113,8 @@ class MerchantRegisterController extends Controller
                 : Hash::make(Str::random(24));
 
             [$baseCurrency, $walletCurrency, $enabledCurrencies] = match ($countryCode) {
-                'SA' => ['SAR', 'USD', ['SAR', 'USD']],
-                'INTL' => ['USD', 'USD', ['USD', 'SAR']],
+                'SA' => ['SAR', 'USD', ['SAR']],
+                'INTL' => ['USD', 'USD', ['USD']],
                 default => ['EGP', 'EGP', ['EGP']],
             };
 
