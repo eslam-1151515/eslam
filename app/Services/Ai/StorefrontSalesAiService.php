@@ -434,10 +434,14 @@ class StorefrontSalesAiService
 
         // صمام أمان: لو الموديل رد بدون استدعاء أداة رغم إن نية العميلة واضحة لعرض المنتجات
         if (empty($mergedUi['products']) && empty($mergedUi['images']) && empty($executedTools) && $this->shouldAutoAttachProducts($cleanText)) {
-            $autoSearch = $this->toolExecutor->execute($tenant, 'search_products', [
+            $autoArgs = [
                 'query' => $this->extractQuickProductQuery($cleanText),
                 'limit' => 4,
-            ]);
+            ];
+            if ($this->isOffersQuery($cleanText)) {
+                $autoArgs['only_offers'] = true;
+            }
+            $autoSearch = $this->toolExecutor->execute($tenant, 'search_products', $autoArgs);
             if (!empty($autoSearch['ui']['products'])) {
                 $mergedUi['products'] = collect($autoSearch['ui']['products'])->unique('id')->take(4)->values()->all();
             }
@@ -648,7 +652,8 @@ class StorefrontSalesAiService
 
 قاعدة "اعرضي الأول وبعدين اسألي" (أهم قاعدة بيعية — ممنوع مخالفتها):
 - ممنوع نهائياً الأسئلة البيروقراطية أو المماطلة مثل: "وضحيلي قصدك إيه باللي عندك؟" أو "تحبي تشوفي أقسام ولا منتجات؟" أو كلمة "يا فندم".
-- لو العميلة قالت "وريني اللي عندك" / "عندكم إيه" / "المتجر فيه إيه" / "عايزة أشوف المنتجات" -> استدعي فوراً أداة `search_products` (بـ `query: ""`) عشان تظهر لها كروت المنتجات بصورها وأسعارها جوه الشات، واذكري لها الأقسام المتاحة وأبرز الموديلات بلهجة دافئة ثم اسأليها إيه أكتر موديل عجبها.
+- لو العميلة قالت "إيه العروض والخصومات؟" / "وش العروض والخصومات؟" / "فيه عروض؟" -> استدعي فوراً أداة `search_products` بـ `only_offers: true`، واعرضي المنتجات اللي عليها عروض فعلاً مع ذكر **نسبة الخصم الحقيقية** لكل منتج (مثلاً: "عليه خصم 40% — بـ 180 بدل 300").
+- لو العميلة قالت "الأكثر مبيعاً عندكم" / "وريني اللي عندك" / "عندكم إيه" / "المتجر فيه إيه" -> استدعي فوراً أداة `search_products` (بـ `query: ""`) عشان تظهر لها كروت المنتجات بصورها وأسعارها جوه الشات، واذكري أبرز الموديلات بلهجة دافئة ثم اسأليها إيه أكتر موديل عجبها.
 - لو العميلة سألت عن سعر كمية زي "لو أخدت اتنين طرحة يبقي بكام؟" -> استدعي فوراً `search_products` (بكلمة مناسبة مثل "طرح") أو `get_product_details`، واحسبي لها السعر الحقيقي بناءً على `price_tiers` (عروض الكميات) أو سعر القطعتين للمنتجات الفعلية واعرضي لها الكروت فوراً مع توضيح التوفير.
 - لو العميلة طلبت كود أو لون أو صورة -> استدعي `get_product_details` و `get_product_images` فوراً بدون لف ودوران.
 - لو العميل قال "أول واحدة" أو "التانية" أو "عايزك تشتريلي ده" أو "حطيه في السلة" -> راجعي فوراً قائمة `[المنتجات الظاهرة للعميل بالترتيب]` في الرسالة السابقة واعرفي المنتج بالظبط بدون ما تسألي أسئلة زيادة! ولو عايز يطلب أوردر أضيفيه للسلة (أو خدي الكود/المقاس لو ناقص) واطلبي منه بيانات الطلب (الاسم، الموبايل، المحافظة/المنطقة، العنوان) مباشرة.
@@ -678,12 +683,25 @@ class StorefrontSalesAiService
 PROMPT;
     }
 
+    private function isOffersQuery(string $userText): bool
+    {
+        $normalized = mb_strtolower($userText);
+        foreach (['عروض', 'خصم', 'خصومات', 'تخفيض', 'تخفيضات', 'اوفر'] as $kw) {
+            if (str_contains($normalized, $kw)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function shouldAutoAttachProducts(string $userText): bool
     {
         $normalized = mb_strtolower($userText);
         $triggers = [
             'وريني', 'عندك ايه', 'عندكم ايه', 'اللي عندك', 'الموجود', 'المنتجات',
-            'الاقسام', 'الأقسام', 'بكام', 'بكم', 'الاسعار', 'الأسعار', 'عروض',
+            'الاقسام', 'الأقسام', 'بكام', 'بكم', 'الاسعار', 'الأسعار', 'عروض', 'خصم', 'خصومات',
+            'الأكثر مبيعا', 'الأكثر مبيعاً', 'الاكثر مبيعا', 'اكثر مبيعا',
             'طرحه', 'طرحة', 'طرحتين', 'طرح', 'اشوف', 'أشوف', 'صور', 'كتالوج', 'وش عندكم', 'ابغى اشوف',
         ];
         foreach ($triggers as $t) {
@@ -698,7 +716,16 @@ PROMPT;
     private function extractQuickProductQuery(string $userText): string
     {
         $normalized = mb_strtolower($userText);
-        if (str_contains($normalized, 'وريني اللي عندك') || str_contains($normalized, 'عندكم ايه') || str_contains($normalized, 'وش عندكم') || str_contains($normalized, 'المنتجات')) {
+        if (
+            $this->isOffersQuery($userText)
+            || str_contains($normalized, 'الأكثر مبيع')
+            || str_contains($normalized, 'الاكثر مبيع')
+            || str_contains($normalized, 'اكثر مبيع')
+            || str_contains($normalized, 'وريني اللي عندك')
+            || str_contains($normalized, 'عندكم ايه')
+            || str_contains($normalized, 'وش عندكم')
+            || str_contains($normalized, 'المنتجات')
+        ) {
             return '';
         }
 

@@ -170,8 +170,12 @@
       html += '<div class="os-sc-products">';
       payload.products.forEach(function (p) {
         var img = p.image_url ? '<img src="' + escapeHtml(p.image_url) + '" alt="' + escapeHtml(p.name) + '" loading="lazy">' : '<div style="height:110px;background:#f1f5f9;"></div>';
+        var discountBadge = (p.discount_percent && p.discount_percent > 0)
+          ? '<span class="os-sc-discount-badge">خصم ' + escapeHtml(p.discount_percent) + '%</span>'
+          : '';
         var priceBefore = p.price_before && p.price_before > p.price ? '<s>' + escapeHtml(p.price_before) + '</s>' : '';
-        html += '<div class="os-sc-product-card">' + img +
+        html += '<div class="os-sc-product-card">' +
+          '<div class="os-sc-product-img-wrap">' + img + discountBadge + '</div>' +
           '<div class="os-sc-product-body">' +
           '<div class="os-sc-product-name">' + escapeHtml(p.name) + '</div>' +
           '<div class="os-sc-product-price">' + priceBefore + escapeHtml(p.price) + ' ' + escapeHtml(p.currency_symbol || '') + '</div>' +

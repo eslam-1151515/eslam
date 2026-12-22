@@ -44,6 +44,7 @@ class StorefrontSalesToolExecutor
                         'query' => ['type' => 'string', 'description' => 'كلمة البحث مثل اسم المنتج أو نوعه أو كود مثل 21'],
                         'category_id' => ['type' => 'integer', 'description' => 'فلتر اختياري برقم القسم'],
                         'max_price' => ['type' => 'number', 'description' => 'حد أقصى اختياري للسعر'],
+                        'only_offers' => ['type' => 'boolean', 'description' => 'true لعرض المنتجات التي عليها خصم أو عروض كميات فقط مرتبة بأعلى نسبة خصم'],
                         'limit' => ['type' => 'integer', 'description' => 'عدد النتائج (افتراضي 6، بحد أقصى 8)'],
                     ],
                 ],
@@ -272,7 +273,12 @@ class StorefrontSalesToolExecutor
                 foreach ($products as $p) {
                     $price = (int) round($this->resolveBasePrice($p, $currency, $tenant));
                     $priceBefore = (int) round($this->resolveBasePrice($p, $currency, $tenant, 'price_before'));
-                    $priceStr = $priceBefore > $price ? "{$price} {$symbol} (بدلاً من {$priceBefore})" : "{$price} {$symbol}";
+                    if ($priceBefore > $price && $priceBefore > 0) {
+                        $pct = (int) round((($priceBefore - $price) / $priceBefore) * 100);
+                        $priceStr = "{$price} {$symbol} (بدلاً من {$priceBefore} — خصم {$pct}%)";
+                    } else {
+                        $priceStr = "{$price} {$symbol}";
+                    }
 
                     $tiers = $this->normalizePriceTiers($p);
                     $tierStr = '';
@@ -336,10 +342,19 @@ class StorefrontSalesToolExecutor
         $query = trim((string) ($args['query'] ?? ''));
         $categoryId = isset($args['category_id']) ? (int) $args['category_id'] : null;
         $maxPrice = isset($args['max_price']) && (float) $args['max_price'] > 0 ? (float) $args['max_price'] : null;
+        $onlyOffers = !empty($args['only_offers']);
         $limit = min(8, max(1, (int) ($args['limit'] ?? 6)));
 
         $dialectMeta = StorefrontSalesDialectResolver::resolve($tenant);
         $currency = $dialectMeta['currency'];
+
+        // اكتشاف تلقائي لاستعلامات العروض والخصومات العامة
+        $normQ = $this->normalizeArabicSearch($query);
+        $isGenericOfferQuery = $normQ !== '' && preg_match('/^(?:🔥\s*)?(?:ايه|إيه|وش|وريني|شوف|عرض|اعرضلي|هات|فيه)?\s*(?:ال)?(?:عروض|خصم|خصومات|تخفيض|تخفيضات|اوفرز|offers)(?:\s+و\s*(?:ال)?(?:عروض|خصومات|تخفيضات))?(?:\s+(?:الموجوده|الحاليه|عندك|عندكم))?[\s؟?]*$/iu', $normQ) === 1;
+        if ($isGenericOfferQuery) {
+            $onlyOffers = true;
+            $query = '';
+        }
 
         $qb = Product::withoutGlobalScopes()
             ->where('tenant_id', $tenant->id)
@@ -363,8 +378,19 @@ class StorefrontSalesToolExecutor
                 continue;
             }
 
+            $priceBefore = $this->resolveBasePrice($product, $currency, $tenant, 'price_before');
+            $discountPercent = ($priceBefore > $price && $priceBefore > 0)
+                ? (int) round((($priceBefore - $price) / $priceBefore) * 100)
+                : 0;
+            $hasTiers = !empty($this->normalizePriceTiers($product));
+
+            if ($onlyOffers && $discountPercent <= 0 && !$hasTiers) {
+                continue;
+            }
+
             if (empty($terms)) {
-                $scored[] = ['score' => 1, 'product' => $product];
+                $score = $onlyOffers ? ($discountPercent > 0 ? 100 + $discountPercent : 10) : 1;
+                $scored[] = ['score' => $score, 'discount' => $discountPercent, 'product' => $product];
                 continue;
             }
 
@@ -390,23 +416,29 @@ class StorefrontSalesToolExecutor
             }
 
             if ($score > 0) {
-                $scored[] = ['score' => $score, 'product' => $product];
+                $scored[] = ['score' => $score, 'discount' => $discountPercent, 'product' => $product];
             }
         }
 
         $fallbackUsed = false;
-        if (empty($scored) && $query !== '') {
+        if (empty($scored) && ($query !== '' || $onlyOffers)) {
             $fallbackUsed = true;
             foreach ($allProducts->take($limit) as $product) {
                 $price = $this->resolveBasePrice($product, $currency, $tenant);
                 if ($maxPrice !== null && $price > $maxPrice) {
                     continue;
                 }
-                $scored[] = ['score' => 0, 'product' => $product];
+                $scored[] = ['score' => 0, 'discount' => 0, 'product' => $product];
             }
         }
 
-        usort($scored, fn ($a, $b) => $b['score'] <=> $a['score']);
+        usort($scored, function ($a, $b) use ($onlyOffers) {
+            if ($onlyOffers && $b['discount'] !== $a['discount']) {
+                return $b['discount'] <=> $a['discount'];
+            }
+
+            return $b['score'] <=> $a['score'];
+        });
 
         $formatted = [];
         foreach (array_slice($scored, 0, $limit) as $row) {
@@ -1593,12 +1625,20 @@ class StorefrontSalesToolExecutor
             }
         }
 
+        $discountPercent = ($priceBefore > $price && $priceBefore > 0)
+            ? (int) round((($priceBefore - $price) / $priceBefore) * 100)
+            : null;
+        $hasTierOffer = !empty($this->normalizePriceTiers($product));
+
         return [
             'id' => $product->id,
             'name' => $product->name,
             'category_name' => $product->category ? ($product->category->name_ar ?: $product->category->name) : null,
             'price' => $price,
             'price_before' => $priceBefore > $price ? $priceBefore : null,
+            'discount_percent' => $discountPercent,
+            'has_tier_offer' => $hasTierOffer,
+            'on_sale' => ($discountPercent !== null && $discountPercent > 0) || $hasTierOffer,
             'currency' => $dialectMeta['currency'],
             'currency_symbol' => $dialectMeta['currency_symbol'],
             'stock' => (int) $product->stock,

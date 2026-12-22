@@ -657,4 +657,92 @@ class StorefrontSalesChatTest extends TestCase
         $this->assertSame("/shop/product.html?id={$product->id}", $res['result']['missing_variants'][0]['product_url']);
         $this->assertStringContainsString('لا تطلبي بيانات العميل', $res['result']['warning'] ?? '');
     }
+
+    public function test_quick_replies_focus_on_offers_bestsellers_and_ordering(): void
+    {
+        $egTenant = $this->makeTenant('qr-eg-store', 'EGP', 'EG');
+        $saTenant = $this->makeTenant('qr-sa-store', 'SAR', 'SA');
+
+        $egReplies = StorefrontSalesDialectResolver::resolve($egTenant)['quick_replies'];
+        $saReplies = StorefrontSalesDialectResolver::resolve($saTenant)['quick_replies'];
+
+        $egJoined = implode(' ', $egReplies);
+        $saJoined = implode(' ', $saReplies);
+
+        $this->assertStringNotContainsString('الشحن', $egJoined);
+        $this->assertStringNotContainsString('الأقسام', $egJoined);
+        $this->assertStringContainsString('العروض', $egJoined);
+        $this->assertStringContainsString('الأكثر مبيعاً', $egJoined);
+
+        $this->assertStringNotContainsString('الشحن', $saJoined);
+        $this->assertStringNotContainsString('الأقسام', $saJoined);
+        $this->assertStringContainsString('العروض', $saJoined);
+        $this->assertStringContainsString('الأكثر مبيعاً', $saJoined);
+    }
+
+    public function test_search_products_only_offers_filters_calculates_discount_and_sorts_desc(): void
+    {
+        $tenant = $this->makeTenant('offers-sort-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'طرح',
+            'name_ar' => 'طرح',
+        ]);
+
+        // منتج بدون خصم (لا يجب أن يظهر)
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'منتج عادي بدون خصم',
+            'price' => 200,
+            'price_before' => null,
+            'price_after' => 200,
+            'stock' => 10,
+        ]);
+
+        // منتج خصم 20%
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'منتج خصم 20',
+            'price' => 250,
+            'price_before' => 250,
+            'price_after' => 200,
+            'stock' => 10,
+        ]);
+
+        // منتج خصم 40%
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'منتج خصم 40',
+            'price' => 300,
+            'price_before' => 300,
+            'price_after' => 180,
+            'stock' => 10,
+        ]);
+
+        $executor = new StorefrontSalesToolExecutor();
+
+        $res = $executor->execute($tenant, 'search_products', [
+            'query' => '',
+            'only_offers' => true,
+        ]);
+
+        $this->assertTrue($res['result']['ok']);
+        $products = $res['result']['products'];
+        $this->assertCount(2, $products);
+        $this->assertSame('منتج خصم 40', $products[0]['name']);
+        $this->assertSame(40, $products[0]['discount_percent']);
+        $this->assertTrue($products[0]['on_sale']);
+        $this->assertSame('منتج خصم 20', $products[1]['name']);
+        $this->assertSame(20, $products[1]['discount_percent']);
+
+        // اختبار الكشف التلقائي عند البحث بنص "إيه العروض والخصومات؟"
+        $autoRes = $executor->execute($tenant, 'search_products', [
+            'query' => 'إيه العروض والخصومات؟',
+        ]);
+        $this->assertCount(2, $autoRes['result']['products']);
+        $this->assertSame(40, $autoRes['result']['products'][0]['discount_percent']);
+    }
 }

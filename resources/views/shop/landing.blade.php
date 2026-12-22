@@ -2234,8 +2234,8 @@
         <button id="lightbox-next" class="lightbox-arrow next" onclick="event.stopPropagation(); changeLightboxImage(-1)">&#10094;</button>
     </div>
     @if((string) \App\Models\Setting::getGlobal('sales_chat_global_enabled', '1') !== '0' && (string) \App\Models\Setting::get('sales_chat_enabled', '1') !== '0')
-        <link rel="stylesheet" href="/shop/sales-chat.css?v=20261222d">
-        <script src="/shop/sales-chat.js?v=20261222d" defer></script>
+        <link rel="stylesheet" href="/shop/sales-chat.css?v=20261222e">
+        <script src="/shop/sales-chat.js?v=20261222e" defer></script>
     @endif
 </body>
 </html>
