@@ -441,4 +441,104 @@ class StorefrontSalesChatTest extends TestCase
         $this->assertSame('وريني اللي عندك في الطرح', $res['transcript']);
         $this->assertStringContainsString('طرح كريب', $res['message']['content']);
     }
+
+    public function test_custom_variant_option_key_normalization_fixes_code_mismatch(): void
+    {
+        $tenant = $this->makeTenant('norm-opt-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'الحجاب',
+            'name_ar' => 'الحجاب',
+        ]);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طباقية كابتشوه 3×1',
+            'price' => 200,
+            'price_after' => 200,
+            'custom_variants' => [
+                ['name' => 'الكود', 'values' => ['كود 2', 'كود 3']],
+            ],
+            'variants_stock' => [
+                ['options' => ['الكود' => 'كود 2'], 'qty' => 10],
+                ['options' => ['الكود' => 'كود 3'], 'qty' => 8],
+            ],
+            'stock' => 18,
+        ]);
+
+        $executor = new StorefrontSalesToolExecutor();
+
+        // الموديل بعت مفتاح "الأكواد" بدل "الكود"
+        $res = $executor->execute($tenant, 'sync_cart_item', [
+            'action' => 'add',
+            'product_id' => $product->id,
+            'qty' => 1,
+            'options' => ['الأكواد' => 'كود 2'],
+        ]);
+
+        $this->assertTrue($res['result']['ok']);
+        $this->assertSame('كود 2', $res['result']['cart_item']['options']['الكود'] ?? null);
+    }
+
+    public function test_shown_products_order_persisted_in_ai_history_for_ordinal_reference(): void
+    {
+        $tenant = $this->makeTenant('history-order-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'الحجاب',
+            'name_ar' => 'الحجاب',
+        ]);
+
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طباقية كابتشوه 3×1',
+            'price' => 200,
+            'price_after' => 200,
+            'stock' => 15,
+        ]);
+
+        $capturedContents = [];
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $vertexMock->shouldReceive('generateContent')
+            ->once()
+            ->andReturn([
+                'success' => true,
+                'text' => 'أهلاً بيكي، دي أبرز المنتجات عندنا.',
+                'function_calls' => [],
+                'raw_parts' => [],
+                'tokens_in' => 80,
+                'tokens_out' => 20,
+                'model_used' => 'gemini-2.5-flash',
+                'latency_ms' => 100,
+                'error' => null,
+            ]);
+        $vertexMock->shouldReceive('generateContent')
+            ->once()
+            ->withArgs(function ($systemInstruction, $contents) use (&$capturedContents) {
+                $capturedContents = $contents;
+
+                return true;
+            })
+            ->andReturn([
+                'success' => true,
+                'text' => 'تمام، أول واحدة هي طباقية كابتشوه 3×1 وسعرها 200 جنيه.',
+                'function_calls' => [],
+                'raw_parts' => [],
+                'tokens_in' => 120,
+                'tokens_out' => 25,
+                'model_used' => 'gemini-2.5-flash',
+                'latency_ms' => 110,
+                'error' => null,
+            ]);
+
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+        $service->handleMessage($tenant, 'v_ord_1', 'وريني اللي عندك', '3.3.3.3');
+        $service->handleMessage($tenant, 'v_ord_1', 'عايزة أول واحدة', '3.3.3.3');
+
+        $historyJoined = json_encode($capturedContents, JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('المنتجات الظاهرة للعميل بالترتيب', (string) $historyJoined);
+        $this->assertStringContainsString('طباقية كابتشوه 3×1', (string) $historyJoined);
+    }
 }

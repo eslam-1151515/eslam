@@ -34,7 +34,7 @@ class StorefrontSalesAiService
     public function getLimits(): array
     {
         return [
-            'per_minute' => max(2, (int) Setting::getGlobal('sales_chat_limit_per_minute', 6)),
+            'per_minute' => max(2, (int) Setting::getGlobal('sales_chat_limit_per_minute', 15)),
             'per_session' => max(5, (int) Setting::getGlobal('sales_chat_limit_per_session', 25)),
             'per_ip_daily' => max(10, (int) Setting::getGlobal('sales_chat_limit_per_ip_daily', 40)),
             'per_tenant_daily' => max(20, (int) Setting::getGlobal('sales_chat_limit_per_tenant_daily', 300)),
@@ -230,7 +230,7 @@ class StorefrontSalesAiService
             ];
         }
 
-        // 4. حد الدقيقة لكل IP / زائر
+        // 4. حد الدقيقة لكل IP / زائر (يرجع queued_retry ليتم إعادة الإرسال تلقائياً من الطابور)
         $minKey = "sf_chat_min_{$tenant->id}_" . md5(($ip ?: 'noip') . '_' . $conversation->visitor_token);
         $minCount = (int) Cache::get($minKey, 0);
         if ($minCount >= $limits['per_minute']) {
@@ -238,9 +238,11 @@ class StorefrontSalesAiService
                 'ok' => false,
                 'status' => 429,
                 'spam_blocked' => true,
+                'queued_retry' => true,
+                'retry_after' => 4,
                 'error' => $isSaudi
-                    ? 'شوي شوي يا قمر 😊 انتظري لحظات وأرسلي رسالتك الجاية.'
-                    : 'على مهلك شوية 😊 استني كام ثانية وابعتي رسالتك الجاية.',
+                    ? 'جاري تجهيز الرد...'
+                    : 'جاري تجهيز الرد...',
             ];
         }
 
@@ -307,9 +309,24 @@ class StorefrontSalesAiService
 
         $contents = [];
         foreach ($history as $msg) {
+            $text = (string) $msg->content;
+            if ($msg->role === 'assistant' && is_array($msg->rich_payload) && !empty($msg->rich_payload['products'])) {
+                $listed = [];
+                foreach (array_values($msg->rich_payload['products']) as $idx => $p) {
+                    $num = $idx + 1;
+                    $pid = $p['id'] ?? '';
+                    $pname = $p['name'] ?? '';
+                    $pprice = $p['price'] ?? '';
+                    $psym = $p['currency_symbol'] ?? '';
+                    $listed[] = "{$num}) #{$pid} {$pname} ({$pprice} {$psym})";
+                }
+                if (!empty($listed)) {
+                    $text .= "\n[المنتجات الظاهرة للعميل بالترتيب: " . implode(' | ', $listed) . ']';
+                }
+            }
             $contents[] = [
                 'role' => $msg->role === 'assistant' ? 'model' : 'user',
-                'parts' => [['text' => $msg->content]],
+                'parts' => [['text' => $text]],
             ];
         }
 
@@ -510,9 +527,9 @@ class StorefrontSalesAiService
                 'ok' => false,
                 'status' => 429,
                 'spam_blocked' => true,
-                'error' => $isSaudi
-                    ? 'شوي شوي يا قمر 😊 انتظري لحظات وأرسلي رسالتك الجاية.'
-                    : 'على مهلك شوية 😊 استني كام ثانية وابعتي رسالتك الجاية.',
+                'queued_retry' => true,
+                'retry_after' => 4,
+                'error' => 'جاري تجهيز الرد...',
             ];
         }
 
@@ -621,6 +638,7 @@ class StorefrontSalesAiService
 - لو العميلة قالت "وريني اللي عندك" / "عندكم إيه" / "المتجر فيه إيه" / "عايزة أشوف المنتجات" -> استدعي فوراً أداة `search_products` (بـ `query: ""`) عشان تظهر لها كروت المنتجات بصورها وأسعارها جوه الشات، واذكري لها الأقسام المتاحة وأبرز الموديلات بلهجة دافئة ثم اسأليها إيه أكتر موديل عجبها.
 - لو العميلة سألت عن سعر كمية زي "لو أخدت اتنين طرحة يبقي بكام؟" -> استدعي فوراً `search_products` (بكلمة مناسبة مثل "طرح") أو `get_product_details`، واحسبي لها السعر الحقيقي بناءً على `price_tiers` (عروض الكميات) أو سعر القطعتين للمنتجات الفعلية واعرضي لها الكروت فوراً مع توضيح التوفير.
 - لو العميلة طلبت كود أو لون أو صورة -> استدعي `get_product_details` و `get_product_images` فوراً بدون لف ودوران.
+- لو العميل قال "أول واحدة" أو "التانية" أو "عايزك تشتريلي ده" أو "حطيه في السلة" -> راجعي فوراً قائمة `[المنتجات الظاهرة للعميل بالترتيب]` في الرسالة السابقة واعرفي المنتج بالظبط بدون ما تسألي أسئلة زيادة! ولو عايز يطلب أوردر أضيفيه للسلة (أو خدي الكود/المقاس لو ناقص) واطلبي منه بيانات الطلب (الاسم، الموبايل، المحافظة/المنطقة، العنوان) مباشرة.
 - استمرارية الذاكرة: راجعي دائماً الرسائل السابقة ومحتويات السلة والمنتج المفتوح؛ اربطي أي سؤال متابعة ("والشحن بكام؟"، "وريني ألوانه") بالسياق السابق بدون إعادة السؤال.
 
 قواعد الشخصية والمبيعات:

@@ -129,7 +129,7 @@ class StorefrontSalesToolExecutor
                         'qty' => ['type' => 'integer', 'description' => 'الكمية (افتراضي 1)'],
                         'selectedSize' => ['type' => 'string', 'description' => 'المقاس المختار إن وجد'],
                         'selectedColor' => ['type' => 'string', 'description' => 'اللون المختار إن وجد'],
-                        'options' => ['type' => 'object', 'description' => 'المتغيرات المخصصة/الأكواد مثل {"الأكواد": "كود 21"}'],
+                        'options' => ['type' => 'object', 'description' => 'المتغيرات المخصصة/الأكواد بنفس اسم المتغير كما هو في تفاصيل المنتج، مثل {"الكود": "كود 2"} أو {"الأكواد": "كود 21"}'],
                     ],
                     'required' => ['action'],
                 ],
@@ -817,7 +817,7 @@ class StorefrontSalesToolExecutor
         $qty = max(1, min(20, (int) ($args['qty'] ?? 1)));
         $size = isset($args['selectedSize']) && trim((string) $args['selectedSize']) !== '' ? trim((string) $args['selectedSize']) : null;
         $color = isset($args['selectedColor']) && trim((string) $args['selectedColor']) !== '' ? trim((string) $args['selectedColor']) : null;
-        $options = is_array($args['options'] ?? null) ? $args['options'] : [];
+        $options = $this->normalizeProductOptions($product, is_array($args['options'] ?? null) ? $args['options'] : []);
 
         $missing = $this->checkMissingRequiredVariants($product, $size, $color, $options);
         if (!empty($missing)) {
@@ -1259,6 +1259,8 @@ class StorefrontSalesToolExecutor
                 }
             }
 
+            $options = $this->normalizeProductOptions($product, $options);
+
             $available = $this->getAvailableVariantStock($product, $size, $color, $options);
             if ($available < $qty) {
                 return [
@@ -1298,8 +1300,73 @@ class StorefrontSalesToolExecutor
         ];
     }
 
+    private function normalizeProductOptions(Product $product, array $rawOptions): array
+    {
+        $customVariants = is_array($product->custom_variants) ? $product->custom_variants : [];
+        if (empty($rawOptions) || empty($customVariants)) {
+            return $rawOptions;
+        }
+
+        $normalized = [];
+        foreach ($rawOptions as $rawKey => $rawVal) {
+            if (!is_string($rawKey) || $rawVal === null || trim((string) $rawVal) === '') {
+                continue;
+            }
+            $valStr = trim((string) $rawVal);
+            $normKey = $this->normalizeArabicSearch($rawKey);
+            $normVal = $this->normalizeArabicSearch($valStr);
+
+            $matchedCv = null;
+            $matchedVal = $valStr;
+
+            // 1. تطابق بالاسم (مع التطبيع العربي)
+            foreach ($customVariants as $cv) {
+                $cvName = trim((string) ($cv['name'] ?? ''));
+                if ($cvName !== '' && $this->normalizeArabicSearch($cvName) === $normKey) {
+                    $matchedCv = $cv;
+                    break;
+                }
+            }
+
+            // 2. تطابق بالبحث عن القيمة داخل أي متغير مخصص (يحل مشكلة الكود / الأكواد)
+            if (!$matchedCv) {
+                foreach ($customVariants as $cv) {
+                    $vals = is_array($cv['values'] ?? null) ? $cv['values'] : [];
+                    foreach ($vals as $candidateVal) {
+                        if ($this->normalizeArabicSearch((string) $candidateVal) === $normVal) {
+                            $matchedCv = $cv;
+                            $matchedVal = (string) $candidateVal;
+                            break 2;
+                        }
+                    }
+                }
+            }
+
+            // 3. لو المنتج فيه متغير مخصص واحد فقط نربطه تلقائياً به
+            if (!$matchedCv && count($customVariants) === 1 && !empty($customVariants[0]['name'])) {
+                $matchedCv = $customVariants[0];
+            }
+
+            if ($matchedCv && !empty($matchedCv['name'])) {
+                $vals = is_array($matchedCv['values'] ?? null) ? $matchedCv['values'] : [];
+                foreach ($vals as $candidateVal) {
+                    if ($this->normalizeArabicSearch((string) $candidateVal) === $normVal) {
+                        $matchedVal = (string) $candidateVal;
+                        break;
+                    }
+                }
+                $normalized[(string) $matchedCv['name']] = $matchedVal;
+            } else {
+                $normalized[$rawKey] = $valStr;
+            }
+        }
+
+        return $normalized;
+    }
+
     private function checkMissingRequiredVariants(Product $product, ?string $size, ?string $color, array $options): array
     {
+        $options = $this->normalizeProductOptions($product, $options);
         $missing = [];
         $sizes = array_values(array_filter((array) ($product->sizes ?? [])));
         $colors = array_values(array_filter((array) ($product->colors ?? [])));
@@ -1324,6 +1391,7 @@ class StorefrontSalesToolExecutor
 
     private function getAvailableVariantStock(Product $product, ?string $size, ?string $color, array $options): int
     {
+        $options = $this->normalizeProductOptions($product, $options);
         $variantsStock = $product->variants_stock;
         if (!is_array($variantsStock) || empty($variantsStock)) {
             return (int) $product->stock;

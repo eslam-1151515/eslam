@@ -4,6 +4,10 @@
 
   var TOKEN_KEY = 'os_sales_chat_visitor_token';
   var TEASER_KEY = 'os_sales_chat_teaser_dismissed';
+  var SEND_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="transform:scaleX(-1);display:block;"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>';
+  var MIC_ICON_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
+  var MAX_RECORD_SECONDS = 30;
+  var MAX_QUEUE_RETRIES = 3;
 
   function getVisitorToken() {
     try {
@@ -29,9 +33,7 @@
 
   function formatRichText(text) {
     var safe = escapeHtml(text);
-    // Bold **text**
     safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    // Safe relative or https links
     safe = safe.replace(/(\/shop\/product\.html\?id=\d+|\/shop\/checkout\.html)/g, '<a href="$1">$1</a>');
     safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
     return safe;
@@ -125,19 +127,17 @@
     } catch (e) {}
   }
 
-  var SEND_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="transform:scaleX(-1);display:block;"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>';
-  var MIC_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
-  var MAX_RECORD_SECONDS = 30;
-
   var state = {
     open: false,
     loaded: false,
     sending: false,
+    processing: false,
     recording: false,
     recordSeconds: 0,
     visitorToken: getVisitorToken(),
     config: null,
-    messages: []
+    messages: [],
+    queue: []
   };
 
   var mediaRecorder = null;
@@ -145,6 +145,7 @@
   var audioChunks = [];
   var recordTimer = null;
   var recordCancelled = false;
+  var retryTimer = null;
 
   var root = document.createElement('div');
   root.id = 'os-sales-chat-root';
@@ -216,38 +217,17 @@
   }
 
   function scrollBottom() {
-    var box = root.querySelector('.os-sc-messages');
+    var box = document.getElementById('osScMessages');
     if (box) box.scrollTop = box.scrollHeight;
   }
 
-  function render() {
-    if (!state.config || !state.config.enabled) {
-      root.innerHTML = '';
-      return;
-    }
+  function isWaitingForReply() {
+    return state.sending || state.processing || state.queue.length > 0;
+  }
 
-    root.style.setProperty('--os-sc-accent', state.config.accent_color || '#e11d48');
-    var avatar = state.config.persona_avatar || '/images/sales-avatars/sara.jpg';
-    var persona = state.config.persona_name || 'سارة';
-
-    if (!state.open) {
-      var showTeaser = false;
-      try { showTeaser = !sessionStorage.getItem(TEASER_KEY); } catch (e) {}
-      root.innerHTML =
-        (showTeaser ? '<div class="os-sc-teaser" id="osScTeaser"><button type="button" class="os-sc-teaser-close" id="osScTeaserClose">&times;</button>' + escapeHtml(state.config.welcome_message) + '</div>' : '') +
-        '<button type="button" class="os-sc-launcher" id="osScOpenBtn" aria-label="محادثة المبيعات">' +
-        '<img src="' + escapeHtml(avatar) + '" alt="' + escapeHtml(persona) + '">' +
-        '<span class="os-sc-online-dot"></span>' +
-        '</button>';
-
-      var openBtn = document.getElementById('osScOpenBtn');
-      if (openBtn) openBtn.addEventListener('click', function () { state.open = true; try { sessionStorage.setItem(TEASER_KEY, '1'); } catch (e) {} render(); scrollBottom(); });
-      var teaser = document.getElementById('osScTeaser');
-      if (teaser) teaser.addEventListener('click', function () { state.open = true; try { sessionStorage.setItem(TEASER_KEY, '1'); } catch (e) {} render(); scrollBottom(); });
-      var teaserClose = document.getElementById('osScTeaserClose');
-      if (teaserClose) teaserClose.addEventListener('click', function (e) { e.stopPropagation(); try { sessionStorage.setItem(TEASER_KEY, '1'); } catch (err) {} teaser.remove(); });
-      return;
-    }
+  function renderMessages() {
+    var box = document.getElementById('osScMessages');
+    if (!box || !state.config) return;
 
     var msgsHtml = '';
     if (!state.messages.length) {
@@ -268,33 +248,149 @@
       });
     }
 
-    if (state.sending) {
-      msgsHtml += '<div class="os-sc-typing"><i></i><i></i><i></i></div>';
+    if (isWaitingForReply()) {
+      msgsHtml += '<div class="os-sc-typing" aria-label="جاري الرد"><i></i><i></i><i></i></div>';
     }
 
+    box.innerHTML = msgsHtml;
+
+    box.querySelectorAll('[data-quick-send]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        enqueueMessage(btn.getAttribute('data-quick-send'));
+      });
+    });
+
+    box.querySelectorAll('[data-img-url]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        openLightbox(el.getAttribute('data-img-url'), el.getAttribute('data-img-label'));
+      });
+    });
+
+    scrollBottom();
+  }
+
+  function syncActionButton() {
+    var input = document.getElementById('osScInput');
+    var btn = document.getElementById('osScActionBtn');
+    if (!input || !btn) return;
+    var hasText = (input.value || '').trim().length > 0;
+    if (hasText) {
+      btn.setAttribute('data-mode', 'send');
+      btn.setAttribute('title', 'إرسال');
+      btn.setAttribute('aria-label', 'إرسال');
+      btn.className = 'os-sc-send-btn';
+      btn.innerHTML = SEND_ICON_SVG;
+    } else {
+      btn.setAttribute('data-mode', 'mic');
+      btn.setAttribute('title', 'تسجيل رسالة صوتية');
+      btn.setAttribute('aria-label', 'تسجيل رسالة صوتية');
+      btn.className = 'os-sc-mic-btn';
+      btn.innerHTML = MIC_ICON_SVG;
+    }
+  }
+
+  function renderFooter() {
+    var footerWrap = document.getElementById('osScFooterWrap');
+    if (!footerWrap || !state.config) return;
+
     var placeholder = state.config.dialect === 'sa' ? 'اكتبي سؤالك أو اسم المنتج...' : 'اكتبي سؤالك أو الكود اللي بتدوري عليه...';
-    var footerHtml = '';
+
     if (state.recording) {
       var mins = String(Math.floor(state.recordSeconds / 60)).padStart(2, '0');
       var secs = String(state.recordSeconds % 60).padStart(2, '0');
-      footerHtml =
+      footerWrap.innerHTML =
         '<div class="os-sc-footer">' +
           '<div class="os-sc-recording-bar">' +
             '<span class="os-sc-rec-dot"></span>' +
             '<span class="os-sc-rec-time">' + mins + ':' + secs + '</span>' +
-            '<span class="os-sc-rec-label">' + (state.config.dialect === 'sa' ? 'جاري التسجيل...' : 'جاري التسجيل...') + '</span>' +
+            '<span class="os-sc-rec-label">جاري التسجيل...</span>' +
             '<button class="os-sc-rec-cancel" id="osScRecCancelBtn" type="button" title="إلغاء">&times;</button>' +
             '<button class="os-sc-send-btn" id="osScRecSendBtn" type="button" title="إرسال التسجيل">' + SEND_ICON_SVG + '</button>' +
           '</div>' +
         '</div>';
-    } else {
-      footerHtml =
-        '<form class="os-sc-footer" id="osScForm">' +
-          '<input class="os-sc-input" id="osScInput" type="text" maxlength="500" placeholder="' + escapeHtml(placeholder) + '" autocomplete="off" ' + (state.sending ? 'disabled' : '') + '>' +
-          '<button class="os-sc-mic-btn" id="osScMicBtn" type="button" title="تسجيل رسالة صوتية" ' + (state.sending ? 'disabled' : '') + '>' + MIC_ICON_SVG + '</button>' +
-          '<button class="os-sc-send-btn" type="submit" title="إرسال" ' + (state.sending ? 'disabled' : '') + '>' + SEND_ICON_SVG + '</button>' +
-        '</form>';
+
+      var cancelBtn = document.getElementById('osScRecCancelBtn');
+      var sendRecBtn = document.getElementById('osScRecSendBtn');
+      if (cancelBtn) cancelBtn.addEventListener('click', function () { stopRecording(true); });
+      if (sendRecBtn) sendRecBtn.addEventListener('click', function () { stopRecording(false); });
+      return;
     }
+
+    footerWrap.innerHTML =
+      '<form class="os-sc-footer" id="osScForm">' +
+        '<input class="os-sc-input" id="osScInput" type="text" maxlength="500" placeholder="' + escapeHtml(placeholder) + '" autocomplete="off">' +
+        '<button class="os-sc-mic-btn" id="osScActionBtn" type="button" data-mode="mic" title="تسجيل رسالة صوتية" aria-label="تسجيل رسالة صوتية">' + MIC_ICON_SVG + '</button>' +
+      '</form>';
+
+    var form = document.getElementById('osScForm');
+    var input = document.getElementById('osScInput');
+    var actionBtn = document.getElementById('osScActionBtn');
+
+    function submitCurrentText() {
+      var txt = (input.value || '').trim();
+      if (!txt) return;
+      input.value = '';
+      syncActionButton();
+      enqueueMessage(txt);
+      input.focus();
+    }
+
+    input.addEventListener('input', syncActionButton);
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      submitCurrentText();
+    });
+
+    actionBtn.addEventListener('click', function () {
+      if (actionBtn.getAttribute('data-mode') === 'send') {
+        submitCurrentText();
+      } else {
+        startRecording();
+      }
+    });
+
+    syncActionButton();
+  }
+
+  function renderLauncher() {
+    var avatar = state.config.persona_avatar || '/images/sales-avatars/sara.jpg';
+    var persona = state.config.persona_name || 'سارة';
+    var showTeaser = false;
+    try { showTeaser = !sessionStorage.getItem(TEASER_KEY); } catch (e) {}
+
+    root.innerHTML =
+      (showTeaser ? '<div class="os-sc-teaser" id="osScTeaser"><button type="button" class="os-sc-teaser-close" id="osScTeaserClose">&times;</button>' + escapeHtml(state.config.welcome_message) + '</div>' : '') +
+      '<button type="button" class="os-sc-launcher" id="osScOpenBtn" aria-label="محادثة المبيعات">' +
+      '<img src="' + escapeHtml(avatar) + '" alt="' + escapeHtml(persona) + '">' +
+      '<span class="os-sc-online-dot"></span>' +
+      '</button>';
+
+    function openChat() {
+      state.open = true;
+      try { sessionStorage.setItem(TEASER_KEY, '1'); } catch (e) {}
+      renderWindowShell();
+      var input = document.getElementById('osScInput');
+      if (input) input.focus();
+    }
+
+    var openBtn = document.getElementById('osScOpenBtn');
+    if (openBtn) openBtn.addEventListener('click', openChat);
+    var teaser = document.getElementById('osScTeaser');
+    if (teaser) teaser.addEventListener('click', openChat);
+    var teaserClose = document.getElementById('osScTeaserClose');
+    if (teaserClose) teaserClose.addEventListener('click', function (e) { e.stopPropagation(); try { sessionStorage.setItem(TEASER_KEY, '1'); } catch (err) {} teaser.remove(); });
+  }
+
+  function renderWindowShell() {
+    if (!state.config || !state.config.enabled) {
+      root.innerHTML = '';
+      return;
+    }
+
+    root.style.setProperty('--os-sc-accent', state.config.accent_color || '#e11d48');
+    var avatar = state.config.persona_avatar || '/images/sales-avatars/sara.jpg';
+    var persona = state.config.persona_name || 'سارة';
 
     root.innerHTML =
       '<div class="os-sc-window">' +
@@ -311,99 +407,96 @@
             '<button type="button" class="os-sc-icon-btn" id="osScCloseBtn" title="إغلاق">&times;</button>' +
           '</div>' +
         '</div>' +
-        '<div class="os-sc-messages" id="osScMessages">' + msgsHtml + '</div>' +
-        footerHtml +
+        '<div class="os-sc-messages" id="osScMessages"></div>' +
+        '<div id="osScFooterWrap"></div>' +
       '</div>';
 
-    document.getElementById('osScCloseBtn').addEventListener('click', function () { stopRecording(true); state.open = false; render(); });
+    document.getElementById('osScCloseBtn').addEventListener('click', function () {
+      stopRecording(true);
+      state.open = false;
+      renderLauncher();
+    });
     document.getElementById('osScResetBtn').addEventListener('click', resetChat);
 
-    if (state.recording) {
-      var cancelBtn = document.getElementById('osScRecCancelBtn');
-      var sendRecBtn = document.getElementById('osScRecSendBtn');
-      if (cancelBtn) cancelBtn.addEventListener('click', function () { stopRecording(true); });
-      if (sendRecBtn) sendRecBtn.addEventListener('click', function () { stopRecording(false); });
-    } else {
-      var form = document.getElementById('osScForm');
-      var input = document.getElementById('osScInput');
-      var micBtn = document.getElementById('osScMicBtn');
-      if (form) {
-        form.addEventListener('submit', function (e) {
-          e.preventDefault();
-          var txt = (input.value || '').trim();
-          if (!txt || state.sending) return;
-          input.value = '';
-          sendMessage(txt);
-        });
-      }
-      if (micBtn) {
-        micBtn.addEventListener('click', function () {
-          if (state.sending) return;
-          startRecording();
-        });
-      }
-    }
-
-    root.querySelectorAll('[data-quick-send]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        if (state.sending) return;
-        sendMessage(btn.getAttribute('data-quick-send'));
-      });
-    });
-
-    root.querySelectorAll('[data-img-url]').forEach(function (el) {
-      el.addEventListener('click', function () {
-        openLightbox(el.getAttribute('data-img-url'), el.getAttribute('data-img-label'));
-      });
-    });
-
-    scrollBottom();
+    renderMessages();
+    renderFooter();
   }
 
-  function sendMessage(text) {
-    state.messages.push({ role: 'user', content: text });
-    state.sending = true;
-    render();
+  function enqueueMessage(text) {
+    var clean = String(text || '').trim();
+    if (!clean) return;
+    state.messages.push({ role: 'user', content: clean });
+    state.queue.push({ text: clean, retries: 0 });
+    renderMessages();
+    processQueue();
+  }
+
+  function processQueue() {
+    if (state.processing || !state.queue.length) return;
+    state.processing = true;
+    var item = state.queue[0];
+    renderMessages();
 
     fetch('/public-api/sales-chat/message', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify({
         visitor_token: state.visitorToken,
-        message: text,
+        message: item.text,
         cart_items: getCartItems(),
         current_product_id: getCurrentProductId()
       })
     })
       .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
       .then(function (res) {
-        state.sending = false;
         if (res.data && res.data.ok && res.data.message) {
+          state.queue.shift();
           var msg = res.data.message;
           state.messages.push(msg);
           if (msg.rich_payload) {
             if (msg.rich_payload.cart_actions) applyCartActions(msg.rich_payload.cart_actions);
             if (msg.rich_payload.order_created) handleOrderCreated(msg.rich_payload.order_created);
           }
-        } else {
-          state.messages.push({
-            role: 'assistant',
-            content: (res.data && res.data.error) ? res.data.error : 'حصل خطأ بسيط، حاولي مرة تانية.'
-          });
+          state.processing = false;
+          renderMessages();
+          processQueue();
+          return;
         }
-        render();
+
+        // نظام الطابور: لو السيرفر عليه ضغط مؤقت (queued_retry)، ننتظر مع النقاط ونعيد الإرسال تلقائياً
+        if (res.data && res.data.queued_retry && item.retries < MAX_QUEUE_RETRIES) {
+          item.retries += 1;
+          var waitMs = Math.max(2000, Math.min(8000, (Number(res.data.retry_after) || 4) * 1000));
+          renderMessages();
+          retryTimer = setTimeout(function () {
+            state.processing = false;
+            processQueue();
+          }, waitMs);
+          return;
+        }
+
+        state.queue.shift();
+        state.messages.push({
+          role: 'assistant',
+          content: (res.data && res.data.error) ? res.data.error : 'حصل خطأ بسيط، حاولي مرة تانية.'
+        });
+        state.processing = false;
+        renderMessages();
+        processQueue();
       })
       .catch(function () {
-        state.sending = false;
+        state.queue.shift();
         state.messages.push({ role: 'assistant', content: 'تعذر الاتصال حالياً، تأكدي من الإنترنت وحاولي تاني.' });
-        render();
+        state.processing = false;
+        renderMessages();
+        processQueue();
       });
   }
 
   function startRecording() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
       state.messages.push({ role: 'assistant', content: 'متصفحك مش بيدعم تسجيل الصوت حالياً، اكتبي سؤالك وهساعدك فوراً 🌸' });
-      render();
+      renderMessages();
       return;
     }
 
@@ -437,13 +530,13 @@
           if (wasCancelled || !chunks.length) return;
           var blob = new Blob(chunks, { type: recordedMime });
           if (blob.size < 100) return;
-          sendVoiceBlob(blob, recordedMime);
+          sendVoiceBlob(blob, recordedMime, 0);
         };
 
         mediaRecorder.start();
         state.recording = true;
         state.recordSeconds = 0;
-        render();
+        renderFooter();
 
         recordTimer = setInterval(function () {
           state.recordSeconds += 1;
@@ -460,7 +553,7 @@
       })
       .catch(function () {
         state.messages.push({ role: 'assistant', content: 'محتاجين إذن المايكروفون عشان تسجلي ريكورد، أو اكتبي سؤالك عادي 🌸' });
-        render();
+        renderMessages();
       });
   }
 
@@ -485,7 +578,7 @@
     }
     if (state.recording) {
       state.recording = false;
-      render();
+      renderFooter();
     }
     if (mediaRecorder && mediaRecorder.state !== 'inactive') {
       try { mediaRecorder.stop(); } catch (e) { cleanupMediaStream(); }
@@ -494,11 +587,13 @@
     }
   }
 
-  function sendVoiceBlob(blob, mimeType) {
-    var placeholderIdx = state.messages.length;
-    state.messages.push({ role: 'user', content: '🎤 جاري إرسال الرسالة الصوتية...' });
+  function sendVoiceBlob(blob, mimeType, retries, existingIdx) {
+    var placeholderIdx = typeof existingIdx === 'number' ? existingIdx : state.messages.length;
+    if (retries === 0) {
+      state.messages.push({ role: 'user', content: '🎤 جاري إرسال الرسالة الصوتية...' });
+    }
     state.sending = true;
-    render();
+    renderMessages();
 
     var ext = (mimeType && mimeType.indexOf('mp4') !== -1) ? 'm4a' : 'webm';
     var fd = new FormData();
@@ -515,8 +610,8 @@
     })
       .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
       .then(function (res) {
-        state.sending = false;
         if (res.data && res.data.ok && res.data.message) {
+          state.sending = false;
           if (state.messages[placeholderIdx]) {
             state.messages[placeholderIdx].content = '🎤 ' + (res.data.transcript || 'رسالة صوتية');
           }
@@ -526,16 +621,27 @@
             if (msg.rich_payload.cart_actions) applyCartActions(msg.rich_payload.cart_actions);
             if (msg.rich_payload.order_created) handleOrderCreated(msg.rich_payload.order_created);
           }
-        } else {
-          if (state.messages[placeholderIdx]) {
-            state.messages.splice(placeholderIdx, 1);
-          }
-          state.messages.push({
-            role: 'assistant',
-            content: (res.data && res.data.error) ? res.data.error : 'معرفتش أسمع الريكورد بوضوح، حاولي تاني.'
-          });
+          renderMessages();
+          return;
         }
-        render();
+
+        if (res.data && res.data.queued_retry && retries < MAX_QUEUE_RETRIES) {
+          var waitMs = Math.max(2000, Math.min(8000, (Number(res.data.retry_after) || 4) * 1000));
+          setTimeout(function () {
+            sendVoiceBlob(blob, mimeType, retries + 1, placeholderIdx);
+          }, waitMs);
+          return;
+        }
+
+        state.sending = false;
+        if (state.messages[placeholderIdx]) {
+          state.messages.splice(placeholderIdx, 1);
+        }
+        state.messages.push({
+          role: 'assistant',
+          content: (res.data && res.data.error) ? res.data.error : 'معرفتش أسمع الريكورد بوضوح، حاولي تاني.'
+        });
+        renderMessages();
       })
       .catch(function () {
         state.sending = false;
@@ -543,12 +649,20 @@
           state.messages.splice(placeholderIdx, 1);
         }
         state.messages.push({ role: 'assistant', content: 'تعذر إرسال الريكورد حالياً، تأكدي من الإنترنت وحاولي تاني.' });
-        render();
+        renderMessages();
       });
   }
 
   function resetChat() {
-    if (state.sending) return;
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    state.queue = [];
+    state.processing = false;
+    state.sending = false;
+    stopRecording(true);
+
     fetch('/public-api/sales-chat/reset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -559,7 +673,8 @@
         if (data && data.enabled) {
           state.config = data;
           state.messages = data.messages || [];
-          render();
+          if (state.open) renderWindowShell();
+          else renderLauncher();
         }
       })
       .catch(function () {});
@@ -575,7 +690,9 @@
         if (data && data.enabled) {
           state.config = data;
           state.messages = data.messages || [];
-          render();
+          root.style.setProperty('--os-sc-accent', state.config.accent_color || '#e11d48');
+          if (state.open) renderWindowShell();
+          else renderLauncher();
         }
       })
       .catch(function () {});
