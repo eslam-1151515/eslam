@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, usePage, router } from '@inertiajs/react';
+import MerchantAiAssistant from '@/Components/MerchantAiAssistant';
 
 const navLinks = [
     {
@@ -663,6 +664,7 @@ export default function MerchantLayout({ children, title }) {
                     {children}
                 </main>
             </div>
+            <MerchantAiAssistant />
         </div>
     );
 }

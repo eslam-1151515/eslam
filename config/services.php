@@ -41,4 +41,17 @@ return [
         'redirect' => env('GOOGLE_REDIRECT_URI'),
     ],
 
+    // Vertex AI (Qol Gazar Assistant)
+    'vertex_ai' => [
+        'project_id' => env('VERTEX_PROJECT_ID', 'fast-order-505012'),
+        'location' => env('VERTEX_LOCATION', 'global'),
+        'model' => env('VERTEX_MODEL_NAME', 'gemini-2.5-flash'),
+        'fallback_model' => env('VERTEX_FALLBACK_MODEL_NAME', 'gemini-2.5-flash'),
+        'fallback_locations' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('VERTEX_FALLBACK_LOCATIONS', 'us-central1,europe-west4'))
+        ))),
+        'credentials_path' => env('VERTEX_CREDENTIALS_PATH', 'storage/app/private/google-vertex.json'),
+    ],
+
 ];

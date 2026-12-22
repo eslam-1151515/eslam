@@ -103,6 +103,38 @@ class HandleInertiaRequests extends Middleware
             }
         }
 
+        $supportWhatsappUrl = null;
+        try {
+            $contact = \App\Models\SupportContact::query()
+                ->where('type', 'whatsapp')
+                ->where('is_active', true)
+                ->orderBy('sort_order')
+                ->orderBy('id', 'desc')
+                ->first();
+
+            if ($contact) {
+                $baseUrl = 'https://wa.me/' . $contact->clean_phone;
+                $welcome = trim((string) ($contact->whatsapp_message ?? ''));
+                if ($welcome === '') {
+                    $welcome = 'أهلاً فريق دعم أوردر سيف، محتاج مساعدة في متجري';
+                }
+                if ($tenant) {
+                    $storeUrl = $tenant->getStoreUrl();
+                    if ($storeUrl !== '' && !str_contains($welcome, $storeUrl)) {
+                        $welcome .= "\nالمتجر: {$tenant->store_name}\nرابط المتجر: {$storeUrl}";
+                    }
+                }
+                $supportWhatsappUrl = $baseUrl . '?text=' . rawurlencode($welcome);
+            } else {
+                $fallbackUrl = \App\Models\Setting::getGlobal('support_whatsapp_url');
+                if (is_string($fallbackUrl) && $fallbackUrl !== '') {
+                    $supportWhatsappUrl = $fallbackUrl;
+                }
+            }
+        } catch (\Throwable $e) {
+            $supportWhatsappUrl = null;
+        }
+
         return array_merge(parent::share($request), [
             'auth' => [
                 'user' => $user ? [
@@ -114,10 +146,11 @@ class HandleInertiaRequests extends Middleware
                     'avatar'    => $user->avatar,
                 ] : null,
             ],
-            'storeName'      => $storeName,
-            'tenantSlug'     => $tenantSlug,
-            'storefrontUrl'  => $storefrontUrl,
-            'tenantCurrency' => $tenantCurrency,
+            'storeName'          => $storeName,
+            'tenantSlug'         => $tenantSlug,
+            'storefrontUrl'      => $storefrontUrl,
+            'tenantCurrency'     => $tenantCurrency,
+            'supportWhatsappUrl' => $supportWhatsappUrl,
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error'   => $request->session()->get('error'),

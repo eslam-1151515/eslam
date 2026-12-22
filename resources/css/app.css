@@ -76,3 +76,116 @@ select[dir="ltr"],
     padding-left: 0.75rem !important;
 }
 
+/* Qol Gazar Carrot Mascot Animations */
+@keyframes qolgazarWaveArm {
+    0% { transform: rotate(0deg); }
+    18% { transform: rotate(-112deg); }
+    34% { transform: rotate(-84deg); }
+    50% { transform: rotate(-118deg); }
+    66% { transform: rotate(-88deg); }
+    82% { transform: rotate(-110deg); }
+    100% { transform: rotate(0deg); }
+}
+
+@keyframes qolgazarWaveHead {
+    0% { transform: rotate(0deg); }
+    22% { transform: rotate(-6deg); }
+    65% { transform: rotate(-4deg); }
+    100% { transform: rotate(0deg); }
+}
+
+@keyframes qolgazarLeafBounce {
+    0%, 100% { transform: rotate(0deg); }
+    50% { transform: rotate(4deg); }
+}
+
+@keyframes qolgazarBlink {
+    0%, 92%, 98%, 100% { transform: scaleY(1); }
+    95% { transform: scaleY(0.12); }
+}
+
+@keyframes qolgazarTypeLeft {
+    0%, 100% { transform: rotate(-32deg) translateY(0px); }
+    50% { transform: rotate(-46deg) translateY(-2px); }
+}
+
+@keyframes qolgazarTypeRight {
+    0%, 100% { transform: rotate(32deg) translateY(0px); }
+    50% { transform: rotate(46deg) translateY(-2px); }
+}
+
+@keyframes qolgazarTypeHead {
+    0%, 100% { transform: translateY(0px) rotate(0deg); }
+    25% { transform: translateY(1.2px) rotate(-2.5deg); }
+    75% { transform: translateY(1.2px) rotate(2.5deg); }
+}
+
+@keyframes qolgazarEyeScan {
+    0%, 100% { transform: translate(-1.2px, 1px); }
+    50% { transform: translate(1.2px, 1px); }
+}
+
+@keyframes qolgazarScreenGlow {
+    0% { opacity: 0.45; }
+    100% { opacity: 0.95; }
+}
+
+.qolgazar-arm-wave {
+    transform-origin: 0px 0px;
+    animation: qolgazarWaveArm 1.5s ease-in-out 0.2s 1 forwards;
+}
+
+.qolgazar-head-wave {
+    transform-origin: 52px 88px;
+    animation: qolgazarWaveHead 1.45s ease-in-out 0.2s 1 forwards;
+}
+
+.qolgazar-leaf-bounce {
+    transform-origin: 52px 28px;
+    animation: qolgazarLeafBounce 2.8s ease-in-out infinite;
+}
+
+.qolgazar-eyes-blink {
+    transform-origin: 52px 54px;
+    animation: qolgazarBlink 5.5s ease-in-out infinite;
+}
+
+.qolgazar-arm-type-left {
+    transform-origin: 0px 0px;
+    animation: qolgazarTypeLeft 0.36s ease-in-out infinite;
+}
+
+.qolgazar-arm-type-right {
+    transform-origin: 0px 0px;
+    animation: qolgazarTypeRight 0.36s ease-in-out 0.18s infinite;
+}
+
+.qolgazar-head-type {
+    transform-origin: 52px 88px;
+    animation: qolgazarTypeHead 1.6s ease-in-out infinite;
+}
+
+.qolgazar-eyes-scan {
+    transform-origin: 52px 54px;
+    animation: qolgazarEyeScan 1.6s ease-in-out infinite;
+}
+
+.qolgazar-screen-glow {
+    animation: qolgazarScreenGlow 0.9s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .qolgazar-arm-wave,
+    .qolgazar-head-wave,
+    .qolgazar-leaf-bounce,
+    .qolgazar-eyes-blink,
+    .qolgazar-arm-type-left,
+    .qolgazar-arm-type-right,
+    .qolgazar-head-type,
+    .qolgazar-eyes-scan,
+    .qolgazar-screen-glow {
+        animation: none !important;
+    }
+}
+
+

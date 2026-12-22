@@ -213,6 +213,71 @@ class Tenant extends Model
         return $this->hasMany(LandingPage::class);
     }
 
+    public function aiConversations(): HasMany
+    {
+        return $this->hasMany(AiConversation::class);
+    }
+
+    public function aiActionLogs(): HasMany
+    {
+        return $this->hasMany(AiActionLog::class);
+    }
+
+    /**
+     * Get the effective store display name (from store settings or tenant name).
+     */
+    public function getStoreNameAttribute(): string
+    {
+        $configured = null;
+        try {
+            $configured = Setting::get('store_name', null, $this->id);
+        } catch (\Throwable) {
+            $configured = null;
+        }
+
+        $configured = is_string($configured) ? trim($configured) : '';
+
+        return $configured !== '' ? $configured : (string) ($this->name ?? '');
+    }
+
+    /**
+     * Get the public storefront URL for this tenant.
+     */
+    public function getStoreUrl(): string
+    {
+        $customDomain = trim((string) ($this->custom_domain ?? ''));
+        if ($customDomain !== '') {
+            if (str_starts_with($customDomain, 'http://') || str_starts_with($customDomain, 'https://')) {
+                return rtrim($customDomain, '/');
+            }
+
+            return 'https://' . rtrim($customDomain, '/');
+        }
+
+        $slug = trim((string) ($this->slug ?? ''));
+        if ($slug === '') {
+            return '';
+        }
+
+        $appUrl = (string) config('app.url', 'https://ordersaif.com');
+        $parsed = parse_url($appUrl);
+        $scheme = $parsed['scheme'] ?? 'https';
+        $host = $parsed['host'] ?? 'ordersaif.com';
+        $port = isset($parsed['port']) && !in_array((int) $parsed['port'], [80, 443], true)
+            ? ':' . $parsed['port']
+            : '';
+
+        if (str_starts_with($host, 'app.')) {
+            $host = substr($host, 4);
+        }
+
+        if ($host === 'localhost' || $host === '127.0.0.1') {
+            $host = 'ordersaif.localhost';
+        }
+
+        return "{$scheme}://{$slug}.{$host}{$port}";
+    }
+
     /**
      * Check if tenant is currently on Commission Plan
      */

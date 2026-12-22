@@ -138,6 +138,13 @@ Route::domain('app.' . $baseDomain)->group(function () {
         Route::patch('/tutorials/{tutorial}/toggle', [App\Http\Controllers\SuperAdmin\TutorialController::class, 'toggle'])->name('superadmin.tutorials.toggle');
         Route::delete('/tutorials/{tutorial}', [App\Http\Controllers\SuperAdmin\TutorialController::class, 'destroy'])->name('superadmin.tutorials.destroy');
 
+        // Qol Gazar AI Assistant Monitor & Settings (Super Admin)
+        Route::prefix('ai-assistant')->name('superadmin.ai-assistant.')->group(function () {
+            Route::get('/', [App\Http\Controllers\SuperAdmin\AiAssistantMonitorController::class, 'index'])->name('index');
+            Route::get('/conversations/{conversation}', [App\Http\Controllers\SuperAdmin\AiAssistantMonitorController::class, 'show'])->name('show');
+            Route::post('/settings', [App\Http\Controllers\SuperAdmin\AiAssistantMonitorController::class, 'updateSettings'])->name('settings');
+        });
+
         // Super Admin Profile & Admin Accounts Management
         Route::get('/profile', [App\Http\Controllers\SuperAdmin\ProfileController::class, 'index'])->name('superadmin.profile');
         Route::patch('/profile', [App\Http\Controllers\SuperAdmin\ProfileController::class, 'update'])->name('superadmin.profile.update');
@@ -411,6 +418,16 @@ Route::prefix('admin')->group(function () {
                 Route::post('/import', [\App\Http\Controllers\Merchant\ImportExportController::class, 'import'])->name('import');
                 Route::get('/export', [\App\Http\Controllers\Merchant\ImportExportController::class, 'export'])->name('export');
                 Route::get('/template', [\App\Http\Controllers\Merchant\ImportExportController::class, 'downloadTemplate'])->name('template');
+            });
+
+            // Qol Gazar AI Assistant routes
+            Route::prefix('ai-assistant')->name('merchant.ai.')->group(function () {
+                Route::get('/state', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'state'])->name('state');
+                Route::post('/message', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'sendMessage'])->name('message');
+                Route::post('/new', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'newConversation'])->name('new');
+                Route::post('/actions/{actionLog}/confirm', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'confirmAction'])->name('actions.confirm');
+                Route::post('/actions/{actionLog}/cancel', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'cancelAction'])->name('actions.cancel');
+                Route::post('/messages/{aiMessage}/rate', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'rateMessage'])->name('messages.rate');
             });
         });
     });

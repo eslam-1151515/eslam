@@ -27,6 +27,7 @@
 !/storage/framework/testing/.gitignore
 /storage/framework/views/*
 !/storage/framework/views/.gitignore
+/storage/app/private/google-vertex.json
 /vendor
 Homestead.json
 Homestead.yaml
