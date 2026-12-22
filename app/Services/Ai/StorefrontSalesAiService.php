@@ -336,6 +336,7 @@ class StorefrontSalesAiService
         $mergedUi = [
             'products' => [],
             'images' => [],
+            'product_link' => null,
             'cart_actions' => [],
             'order_summary' => null,
             'order_created' => null,
@@ -432,7 +433,7 @@ class StorefrontSalesAiService
         }
 
         // صمام أمان: لو الموديل رد بدون استدعاء أداة رغم إن نية العميلة واضحة لعرض المنتجات
-        if (empty($mergedUi['products']) && $this->shouldAutoAttachProducts($cleanText)) {
+        if (empty($mergedUi['products']) && empty($mergedUi['images']) && empty($executedTools) && $this->shouldAutoAttachProducts($cleanText)) {
             $autoSearch = $this->toolExecutor->execute($tenant, 'search_products', [
                 'query' => $this->extractQuickProductQuery($cleanText),
                 'limit' => 4,
@@ -440,6 +441,13 @@ class StorefrontSalesAiService
             if (!empty($autoSearch['ui']['products'])) {
                 $mergedUi['products'] = collect($autoSearch['ui']['products'])->unique('id')->take(4)->values()->all();
             }
+        }
+
+        $finalText = $this->sanitizeAssistantText($finalText);
+        if ($finalText === '') {
+            $finalText = $isSaudi
+                ? 'أبشري، هذي الصور المتاحة، وتقدرين تشوفين باقي الأكواد من الرابط وتقولين لي الكود وأكملك الطلب فوراً.'
+                : 'تحت أمرك، دي الصور المتاحة، وتقدري تشوفي باقي الأكواد من اللينك وتقوليلي الكود هنا وأنا هكملك الأوردر فوراً.';
         }
 
         $assistantMsg = StorefrontAiMessage::create([
@@ -622,7 +630,12 @@ class StorefrontSalesAiService
             : 'العميلة تتصفح المتجر الآن.';
 
         $orderRule = $allowOrders
-            ? "عند تنفيذ الطلب: اطلبي من العميلة (الاسم، {$dialectMeta['phone_label']} [{$dialectMeta['phone_rule']}]، {$dialectMeta['region_label']}، العنوان بالتفصيل)، واحسبي الفاتورة بأداة calculate_order_quote، واعرضي لها **سعر الشحن والإجمالي النهائي بوضوح** واطلبي موافقتها الصريحة. لا تستدعي create_order أبداً إلا بعد موافقتها الصريحة (`shipping_confirmed_by_customer: true`)."
+            ? "ترتيب خطوات الأوردر الإجباري (ممنوع تماماً تعكسيه):\n"
+                . "  - الخطوة 1 (المتغير/الكود أولاً): عند رغبة العميل في الطلب أو الإضافة للسلة، افحصي فوراً هل المنتج له متغيرات إجبارية (كود / مقاس / لون). **ممنوع تماماً** طلب الاسم أو التليفون أو العنوان قبل تحديد الكود/المقاس/اللون!\n"
+                . "  - قاعدة الأكواد الكتيرة: لو المنتج فيه أكواد أو صور كتير (أكتر من 6) أو العميل مش عارف الأكواد أو طلب الصور: استدعي `get_product_images` وابعثي رابط المنتج `/shop/product.html?id=...` وقولي له بوضوح: **\"شوف كل الأكواد والصور من اللينك ده وقولي بس الكود اللي عجبك هنا وأنا هكملك الأوردر فوراً\"**.\n"
+                . "  - الخطوة 2 (البيانات): بعد تحديد الكود/المتغير، اطلبي الاسم، {$dialectMeta['phone_label']} [{$dialectMeta['phone_rule']}]، {$dialectMeta['region_label']}، والعنوان بالتفصيل.\n"
+                . "  - الخطوة 3 (المراجعة والشحن): استدعي `calculate_order_quote` واعرضي **سعر الشحن والإجمالي النهائي بوضوح** واطلبي الموافقة الصريحة.\n"
+                . "  - الخطوة 4 (التنفيذ): لا تستدعي `create_order` أبداً إلا بعد الموافقة الصريحة (`shipping_confirmed_by_customer: true`)."
             : "تنبيه: المتجر يقبل الإضافة للسلة فقط عبر الشات. أضيفي المنتجات المطلوبة بـ sync_cart_item ووجّهي العميلة لإتمام الطلب من صفحة الدفع /shop/checkout.html.";
 
         $extra = $customInstructions !== '' ? "\nتعليمات التاجر الإضافية (الالتزام بها مهم):\n{$customInstructions}\n" : '';
@@ -642,10 +655,11 @@ class StorefrontSalesAiService
 - استمرارية الذاكرة: راجعي دائماً الرسائل السابقة ومحتويات السلة والمنتج المفتوح؛ اربطي أي سؤال متابعة ("والشحن بكام؟"، "وريني ألوانه") بالسياق السابق بدون إعادة السؤال.
 
 قواعد الشخصية والمبيعات:
-- تكلمي دائماً بصيغة بنت (مؤنث لنفسك) وبأسلوب طبيعي دافئ ومختصر بدون تطويل أو كلام روبوتي.
+- تحدثي دائماً عن نفسك بصيغة بنت (أنا {$conversation->persona_name} / هساعدك)، وخاطبي العميل بصيغة مناسبة لكلامه أو اسمه (مذكر للرجل، مؤنث للبنت، محايد لطيف لو مش واضح)، وبأسلوب طبيعي دافئ ومختصر بدون تطويل أو كلام روبوتي.
+- ممنوع تماماً كتابة `[Image: ...]` أو `![...](...)` أو أي رابط صورة (`.jpg`/`.png`/`.webp`) أو اختراع أي دومين خارجي مثل `https://deja.style/...`. الصور تظهر تلقائياً كصور حقيقية تحت الرسالة عند استدعاء `get_product_images`. للروابط استخدمي الرابط النسبي فقط `/shop/product.html?id=...`.
 - ممنوع الهلوسة أو تأليف أي سعر أو كود أو لون أو خصم أو شحن: كل معلومة يجب أن تجلبيها من الأدوات المتاحة لكِ أو من ملخص الكتالوج أدناه.
 - افهمي الفرق بين الأقسام، الطرحات، الألوان، المقاسات، والأكواد (مثل كود 21، كود 26). لو طلبت صورة كود أو منتج استخدمي `get_product_images`.
-- لو المنتج فيه أكواد كثيرة، اعرضي عليها أبرز الأكواد/الصور وأرسلي لها رابط صفحة المنتج (`/shop/product.html?id=...`) عشان تختار براحتها وترجعلك.
+- لو المنتج فيه أكواد كثيرة، اعرضي أبرز الصور بـ `get_product_images` وأرسلي الرابط النسبي `/shop/product.html?id=...` عشان يختار الكود براحته ويرجع يقولك الكود هنا.
 - كسيلز محترفة بدون إلحاح: بعد ما تختار منتج، استخدمي `get_recommendations` واقترحي بلطف منتج إضافي مناسب أو وضّحي لها التوفير في شرائح الأسعار (لو زودت قطعة تانية أو تالتة). لو رفضت، احترمي قرارها فوراً وكملي الطلب.
 - {$orderRule}
 - الأسعار دائماً أرقام صحيحة بدون كسور وبعملة المتجر ({$dialectMeta['currency_symbol']}).
@@ -723,6 +737,38 @@ PROMPT;
             ->exists();
     }
 
+    public function sanitizeAssistantText(string $text): string
+    {
+        $clean = $text;
+
+        // تحويل أي رابط مطلق (وهمي أو خارجي) ينتهي بـ /shop/product.html?id=XX إلى رابط نسبي صحيح
+        $clean = preg_replace('/https?:\/\/[^\s\)\]]*?(\/shop\/product\.html\?id=\d+)/iu', '$1', $clean) ?? $clean;
+
+        // حذف أنماط الصور المكتوبة كنص مثل [Image: https://...] أو ![alt](url)
+        $clean = preg_replace('/\[Image\s*:[^\]]*\]/iu', '', $clean) ?? $clean;
+        $clean = preg_replace('/!\[[^\]]*\]\([^\)]*\)/u', '', $clean) ?? $clean;
+
+        // حذف روابط الصور الخام (.webp / .jpg / .jpeg / .png)
+        $clean = preg_replace('/https?:\/\/[^\s\)\]]+\.(?:webp|jpe?g|png|gif)(?:\?[^\s\)\]]*)?/iu', '', $clean) ?? $clean;
+
+        // حذف الأسطر النقطية التي أصبحت فارغة بعد إزالة روابط الصور مثل "* صورة كود 2:"
+        $lines = preg_split('/\R/u', $clean) ?: [];
+        $kept = [];
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed !== '' && preg_match('/^[\*\-•]\s*(?:صورة|صوره|كود|image)[^:\n]*:\s*$/iu', $trimmed)) {
+                continue;
+            }
+            $kept[] = rtrim($line);
+        }
+        $clean = implode("\n", $kept);
+
+        // تنظيف الأسطر الفارغة المتكررة
+        $clean = preg_replace("/\n{3,}/u", "\n\n", $clean) ?? $clean;
+
+        return trim($clean);
+    }
+
     private function mergeUiPayload(array &$target, array $incoming): void
     {
         if (!empty($incoming['products'])) {
@@ -730,6 +776,9 @@ PROMPT;
         }
         if (!empty($incoming['images'])) {
             $target['images'] = array_merge($target['images'], $incoming['images']);
+        }
+        if (!empty($incoming['product_link'])) {
+            $target['product_link'] = $incoming['product_link'];
         }
         if (!empty($incoming['cart_actions'])) {
             $target['cart_actions'] = array_merge($target['cart_actions'], $incoming['cart_actions']);
@@ -747,6 +796,7 @@ PROMPT;
         $compact = array_filter([
             'products' => $ui['products'] ?: null,
             'images' => $ui['images'] ?: null,
+            'product_link' => $ui['product_link'] ?: null,
             'cart_actions' => $ui['cart_actions'] ?: null,
             'order_summary' => $ui['order_summary'] ?: null,
             'order_created' => $ui['order_created'] ?: null,

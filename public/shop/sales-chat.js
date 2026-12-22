@@ -34,8 +34,10 @@
   function formatRichText(text) {
     var safe = escapeHtml(text);
     safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    safe = safe.replace(/(\/shop\/product\.html\?id=\d+|\/shop\/checkout\.html)/g, '<a href="$1">$1</a>');
-    safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    safe = safe.replace(/https?:\/\/[^\s<]*?(\/shop\/product\.html\?id=\d+)/g, '$1');
+    safe = safe.replace(/(\/shop\/product\.html\?id=\d+)/g, '<a class="os-sc-inline-link" href="$1" target="_blank" rel="noopener noreferrer">🔗 فتح صفحة المنتج والأكواد ↗</a>');
+    safe = safe.replace(/(\/shop\/checkout\.html)/g, '<a class="os-sc-inline-link" href="$1">إتمام الطلب</a>');
+    safe = safe.replace(/(^|[\s>])(https?:\/\/[^\s<]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
     return safe;
   }
 
@@ -173,7 +175,7 @@
           '<div class="os-sc-product-body">' +
           '<div class="os-sc-product-name">' + escapeHtml(p.name) + '</div>' +
           '<div class="os-sc-product-price">' + priceBefore + escapeHtml(p.price) + ' ' + escapeHtml(p.currency_symbol || '') + '</div>' +
-          '<a class="os-sc-product-link" href="' + escapeHtml(p.product_url) + '">عرض التفاصيل</a>' +
+          '<a class="os-sc-product-link" href="' + escapeHtml(p.product_url) + '" target="_blank" rel="noopener noreferrer">عرض التفاصيل</a>' +
           '</div></div>';
       });
       html += '</div>';
@@ -188,6 +190,14 @@
           '</div>';
       });
       html += '</div>';
+    }
+
+    if (payload.product_link && payload.product_link.url) {
+      var pl = payload.product_link;
+      var totalCount = Number(pl.total_images) || 0;
+      var btnLabel = totalCount > 0 ? 'عرض كل الأكواد والصور (' + totalCount + ' صورة) ↗' : 'عرض صفحة المنتج وكل الأكواد ↗';
+      html += '<a class="os-sc-all-codes-btn" href="' + escapeHtml(pl.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(btnLabel) + '</a>' +
+        '<div class="os-sc-all-codes-hint">شوف الأكواد وقولي رقم الكود هنا وهكملك الأوردر</div>';
     }
 
     if (payload.order_summary && !payload.order_created) {

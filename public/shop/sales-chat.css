@@ -236,6 +236,47 @@
   font-weight: 700;
   text-decoration: underline;
 }
+.os-sc-bubble a.os-sc-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  margin: 2px 0;
+  border-radius: 8px;
+  border: 1px solid var(--os-sc-accent);
+  background: rgba(225, 29, 72, 0.06);
+  text-decoration: none;
+  font-size: 12px;
+}
+.os-sc-bubble a.os-sc-inline-link:hover {
+  background: var(--os-sc-accent);
+  color: #fff;
+}
+.os-sc-all-codes-btn {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--os-sc-accent);
+  color: #fff;
+  text-align: center;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  transition: opacity 0.15s;
+}
+.os-sc-all-codes-btn:hover {
+  opacity: 0.92;
+}
+.os-sc-all-codes-hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #64748b;
+  text-align: center;
+}
 .os-sc-msg.user .os-sc-bubble a {
   color: #fff;
 }

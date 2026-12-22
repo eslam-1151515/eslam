@@ -282,13 +282,16 @@ class StorefrontSalesToolExecutor
                     }
 
                     $varParts = [];
+                    $requiredVars = [];
                     $colors = array_values(array_filter((array) ($p->colors ?? [])));
                     if (!empty($colors)) {
                         $varParts[] = 'ألوان: ' . implode('/', array_slice($colors, 0, 5));
+                        $requiredVars[] = 'اللون (' . count($colors) . ' اختيار)';
                     }
                     $sizes = array_values(array_filter((array) ($p->sizes ?? [])));
                     if (!empty($sizes)) {
                         $varParts[] = 'مقاسات: ' . implode('/', array_slice($sizes, 0, 5));
+                        $requiredVars[] = 'المقاس (' . count($sizes) . ' اختيار)';
                     }
                     $customVariants = is_array($p->custom_variants) ? $p->custom_variants : [];
                     foreach (array_slice($customVariants, 0, 2) as $cv) {
@@ -296,14 +299,16 @@ class StorefrontSalesToolExecutor
                             $sampleVals = array_slice($cv['values'], 0, 5);
                             $more = count($cv['values']) > 5 ? '...' : '';
                             $varParts[] = "{$cv['name']}: " . implode('/', $sampleVals) . $more;
+                            $requiredVars[] = "{$cv['name']} (" . count($cv['values']) . ' اختيار)';
                         }
                     }
                     $varStr = !empty($varParts) ? ' | ' . implode(' • ', $varParts) : '';
+                    $reqStr = !empty($requiredVars) ? ' [متغيرات إجبارية قبل الطلب: ' . implode('، ', $requiredVars) . ']' : '';
 
                     $stockTag = (int) $p->stock > 0 ? '' : ' [نفد]';
                     $catTag = $p->category ? ' [' . ($p->category->name_ar ?: $p->category->name) . ']' : '';
 
-                    $lines[] = "- #{$p->id} {$p->name}{$catTag}: {$priceStr}{$tierStr}{$varStr}{$stockTag}";
+                    $lines[] = "- #{$p->id} {$p->name}{$catTag}: {$priceStr}{$tierStr}{$varStr}{$reqStr} | رابط: /shop/product.html?id={$p->id}{$stockTag}";
                 }
             } else {
                 $lines[] = 'لا توجد منتجات مسجلة حالياً في هذا المتجر.';
@@ -577,23 +582,31 @@ class StorefrontSalesToolExecutor
         }
 
         $sendImages = array_slice($matchedImages, 0, 6);
+        $productUrl = "/shop/product.html?id={$product->id}";
 
         return [
             'result' => [
                 'ok' => true,
                 'product_id' => $product->id,
                 'product_name' => $product->name,
-                'product_url' => "/shop/product.html?id={$product->id}",
+                'product_url' => $productUrl,
                 'variant_query' => $variantQuery ?: null,
                 'exact_variant_match' => $exactMatch,
                 'images_sent' => count($sendImages),
                 'total_images' => count($allImages),
+                'display_note' => "الصور الحقيقية ظهرت بالفعل كمعرض صور تحت رسالتك. ممنوع تماماً كتابة أي روابط صور أو [Image: ...] في النص! وجّهي العميل لفتح صفحة المنتج من الرابط {$productUrl} ليشوف باقي الأكواد ويقولك الكود هنا لتكملي الأوردر.",
                 'note' => (!$exactMatch && $variantQuery !== '')
                     ? 'لم يتم ربط صورة محددة بهذا الكود بعد، لذلك تم عرض صور المنتج المتاحة مع رابط صفحة المنتج.'
                     : null,
             ],
             'ui' => [
                 'images' => $sendImages,
+                'product_link' => [
+                    'url' => $productUrl,
+                    'product_name' => $product->name,
+                    'total_images' => count($allImages),
+                    'shown_images' => count($sendImages),
+                ],
             ],
         ];
     }
@@ -767,12 +780,41 @@ class StorefrontSalesToolExecutor
             'shipping_selected' => $governorate !== null || !$built['has_non_free_shipping'],
         ];
 
+        $missingList = [];
+        foreach ($rawItems as $raw) {
+            $pid = (int) ($raw['product_id'] ?? $raw['id'] ?? 0);
+            $prod = Product::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->find($pid);
+            if (!$prod) {
+                continue;
+            }
+            $size = isset($raw['selectedSize']) && trim((string) $raw['selectedSize']) !== '' ? trim((string) $raw['selectedSize']) : null;
+            $color = isset($raw['selectedColor']) && trim((string) $raw['selectedColor']) !== '' ? trim((string) $raw['selectedColor']) : null;
+            $opts = is_array($raw['options'] ?? null) ? $raw['options'] : [];
+            $missingVars = $this->checkMissingRequiredVariants($prod, $size, $color, $opts);
+            if (!empty($missingVars)) {
+                $missingList[] = [
+                    'product_id' => $prod->id,
+                    'product_name' => $prod->name,
+                    'missing' => $missingVars,
+                    'product_url' => "/shop/product.html?id={$prod->id}",
+                ];
+            }
+        }
+
+        $resultPayload = [
+            'ok' => true,
+            'quote' => $summary,
+            'reminder' => 'اعرضي للعميلة تفاصيل المنتجات وسعر الشحن والإجمالي النهائي بوضوح واطلبي موافقتها الصريحة قبل تنفيذ الطلب.',
+        ];
+        if (!empty($missingList)) {
+            $resultPayload['missing_variants'] = $missingList;
+            $resultPayload['warning'] = 'تنبيه مهم: لا تطلبي بيانات العميل ولا تؤكدي الطلب قبل اختيار المتغيرات المطلوبة (الكود/المقاس/اللون). ابعتي رابط صفحة المنتج وقولي له يشوف الأكواد ويرجع يقولك الكود هنا.';
+        }
+
         return [
-            'result' => [
-                'ok' => true,
-                'quote' => $summary,
-                'reminder' => 'اعرضي للعميلة تفاصيل المنتجات وسعر الشحن والإجمالي النهائي بوضوح واطلبي موافقتها الصريحة قبل تنفيذ الطلب.',
-            ],
+            'result' => $resultPayload,
             'ui' => [
                 'order_summary' => $summary,
             ],
@@ -1538,6 +1580,18 @@ class StorefrontSalesToolExecutor
         $sizes = array_values(array_filter((array) ($product->sizes ?? [])));
         $colors = array_values(array_filter((array) ($product->colors ?? [])));
         $customVariants = is_array($product->custom_variants) ? $product->custom_variants : [];
+        $requiredVariants = [];
+        if (!empty($sizes)) {
+            $requiredVariants[] = 'المقاس';
+        }
+        if (!empty($colors)) {
+            $requiredVariants[] = 'اللون';
+        }
+        foreach ($customVariants as $cv) {
+            if (!empty($cv['name']) && !empty($cv['values']) && count($cv['values']) > 0) {
+                $requiredVariants[] = $cv['name'];
+            }
+        }
 
         return [
             'id' => $product->id,
@@ -1549,7 +1603,8 @@ class StorefrontSalesToolExecutor
             'currency_symbol' => $dialectMeta['currency_symbol'],
             'stock' => (int) $product->stock,
             'in_stock' => (int) $product->stock > 0,
-            'has_options' => !empty($sizes) || !empty($colors) || !empty($customVariants),
+            'has_options' => !empty($requiredVariants),
+            'required_variants' => $requiredVariants,
             'shipping_type' => $product->shipping_type ?: 'free',
             'image_url' => $product->image_display_url,
             'product_url' => "/shop/product.html?id={$product->id}",

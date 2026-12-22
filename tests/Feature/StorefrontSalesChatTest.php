@@ -541,4 +541,120 @@ class StorefrontSalesChatTest extends TestCase
         $this->assertStringContainsString('المنتجات الظاهرة للعميل بالترتيب', (string) $historyJoined);
         $this->assertStringContainsString('طباقية كابتشوه 3×1', (string) $historyJoined);
     }
+
+    public function test_sanitize_assistant_text_removes_raw_image_links_and_fixes_fake_domains(): void
+    {
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+
+        $dirty = "تمام يا حبيبتي، دي صور لأبرز الأكواد:\n\n"
+            . "* صورة كود 2: [Image: https://deja.style/assets/images/61/code-2.webp]\n"
+            . "* صورة كود 3: [Image: https://deja.style/assets/images/61/code-3.webp]\n"
+            . "ممكن تشوف كل الصور من هنا: https://deja.style/shop/product.html?id=61";
+
+        $cleaned = $service->sanitizeAssistantText($dirty);
+
+        $this->assertStringNotContainsString('[Image:', $cleaned);
+        $this->assertStringNotContainsString('code-2.webp', $cleaned);
+        $this->assertStringNotContainsString('deja.style', $cleaned);
+        $this->assertStringContainsString('/shop/product.html?id=61', $cleaned);
+    }
+
+    public function test_get_product_images_returns_product_link_and_does_not_auto_attach_random_products(): void
+    {
+        $tenant = $this->makeTenant('img-link-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'الحجاب',
+            'name_ar' => 'الحجاب',
+        ]);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طباقية كابتشوه 3×1',
+            'price' => 200,
+            'price_after' => 200,
+            'image_url' => 'https://example.com/main.jpg',
+            'custom_variants' => [
+                ['name' => 'الكود', 'values' => ['كود 2', 'كود 3', 'كود 4']],
+            ],
+            'stock' => 15,
+        ]);
+
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $vertexMock->shouldReceive('generateContent')
+            ->once()
+            ->andReturn([
+                'success' => true,
+                'text' => '',
+                'function_calls' => [
+                    ['name' => 'get_product_images', 'args' => ['product_id' => $product->id]],
+                ],
+                'raw_parts' => [
+                    ['functionCall' => ['name' => 'get_product_images', 'args' => ['product_id' => $product->id]]],
+                ],
+                'tokens_in' => 90,
+                'tokens_out' => 20,
+                'model_used' => 'gemini-2.5-flash',
+                'latency_ms' => 100,
+                'error' => null,
+            ]);
+        $vertexMock->shouldReceive('generateContent')
+            ->once()
+            ->andReturn([
+                'success' => true,
+                'text' => "دي أبرز الصور المتاحة!\n* صورة كود 2: [Image: https://deja.style/assets/images/{$product->id}/code-2.webp]\nشوف كل الأكواد من https://deja.style/shop/product.html?id={$product->id} وقولي الكود هنا.",
+                'function_calls' => [],
+                'raw_parts' => [],
+                'tokens_in' => 120,
+                'tokens_out' => 30,
+                'model_used' => 'gemini-2.5-flash',
+                'latency_ms' => 110,
+                'error' => null,
+            ]);
+
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+        $res = $service->handleMessage($tenant, 'v_imgs_1', 'وريني الصور', '4.4.4.4');
+
+        $this->assertTrue($res['ok']);
+        $this->assertStringNotContainsString('[Image:', $res['message']['content']);
+        $this->assertStringNotContainsString('deja.style', $res['message']['content']);
+        $this->assertStringContainsString("/shop/product.html?id={$product->id}", $res['message']['content']);
+        $this->assertEmpty($res['message']['rich_payload']['products'] ?? []);
+        $this->assertSame("/shop/product.html?id={$product->id}", $res['message']['rich_payload']['product_link']['url'] ?? null);
+    }
+
+    public function test_calculate_order_quote_reports_missing_required_variants(): void
+    {
+        $tenant = $this->makeTenant('quote-var-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'الحجاب',
+            'name_ar' => 'الحجاب',
+        ]);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طباقية كابتشوه 3×1',
+            'price' => 200,
+            'price_after' => 200,
+            'custom_variants' => [
+                ['name' => 'الكود', 'values' => ['كود 2', 'كود 3']],
+            ],
+            'stock' => 10,
+        ]);
+
+        $executor = new StorefrontSalesToolExecutor();
+        $res = $executor->execute($tenant, 'calculate_order_quote', [
+            'items' => [['product_id' => $product->id, 'qty' => 1]],
+        ]);
+
+        $this->assertTrue($res['result']['ok']);
+        $this->assertNotEmpty($res['result']['missing_variants'] ?? []);
+        $this->assertContains('الكود', $res['result']['missing_variants'][0]['missing']);
+        $this->assertSame("/shop/product.html?id={$product->id}", $res['result']['missing_variants'][0]['product_url']);
+        $this->assertStringContainsString('لا تطلبي بيانات العميل', $res['result']['warning'] ?? '');
+    }
 }
