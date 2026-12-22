@@ -235,6 +235,97 @@ class StorefrontSalesToolExecutor
         ];
     }
 
+    public function buildCatalogBrief(Tenant $tenant): string
+    {
+        $cacheKey = "sf_sales_catalog_brief_{$tenant->id}";
+
+        return Cache::remember($cacheKey, 300, function () use ($tenant) {
+            $dialectMeta = StorefrontSalesDialectResolver::resolve($tenant);
+            $currency = $dialectMeta['currency'];
+            $symbol = $dialectMeta['currency_symbol'];
+
+            $categories = Category::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->orderBy('id')
+                ->limit(15)
+                ->get()
+                ->map(fn (Category $c) => $c->name_ar ?: $c->name)
+                ->filter()
+                ->values()
+                ->all();
+
+            $products = Product::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->with(['category' => fn ($q) => $q->withoutGlobalScopes()])
+                ->orderByRaw('CASE WHEN stock > 0 THEN 0 ELSE 1 END')
+                ->orderByDesc('id')
+                ->limit(15)
+                ->get();
+
+            $lines = [];
+            if (!empty($categories)) {
+                $lines[] = 'الأقسام: ' . implode('، ', $categories);
+            }
+
+            if ($products->isNotEmpty()) {
+                $lines[] = 'أبرز المنتجات المتاحة:';
+                foreach ($products as $p) {
+                    $price = (int) round($this->resolveBasePrice($p, $currency, $tenant));
+                    $priceBefore = (int) round($this->resolveBasePrice($p, $currency, $tenant, 'price_before'));
+                    $priceStr = $priceBefore > $price ? "{$price} {$symbol} (بدلاً من {$priceBefore})" : "{$price} {$symbol}";
+
+                    $tiers = $this->normalizePriceTiers($p);
+                    $tierStr = '';
+                    if (!empty($tiers)) {
+                        $tParts = array_map(fn ($t) => "{$t['min_qty']} قطع: {$t['price']} {$symbol}/قطعة", array_slice($tiers, 0, 3));
+                        $tierStr = ' | عروض الكميات: ' . implode('، ', $tParts);
+                    }
+
+                    $varParts = [];
+                    $colors = array_values(array_filter((array) ($p->colors ?? [])));
+                    if (!empty($colors)) {
+                        $varParts[] = 'ألوان: ' . implode('/', array_slice($colors, 0, 5));
+                    }
+                    $sizes = array_values(array_filter((array) ($p->sizes ?? [])));
+                    if (!empty($sizes)) {
+                        $varParts[] = 'مقاسات: ' . implode('/', array_slice($sizes, 0, 5));
+                    }
+                    $customVariants = is_array($p->custom_variants) ? $p->custom_variants : [];
+                    foreach (array_slice($customVariants, 0, 2) as $cv) {
+                        if (!empty($cv['name']) && !empty($cv['values']) && is_array($cv['values'])) {
+                            $sampleVals = array_slice($cv['values'], 0, 5);
+                            $more = count($cv['values']) > 5 ? '...' : '';
+                            $varParts[] = "{$cv['name']}: " . implode('/', $sampleVals) . $more;
+                        }
+                    }
+                    $varStr = !empty($varParts) ? ' | ' . implode(' • ', $varParts) : '';
+
+                    $stockTag = (int) $p->stock > 0 ? '' : ' [نفد]';
+                    $catTag = $p->category ? ' [' . ($p->category->name_ar ?: $p->category->name) . ']' : '';
+
+                    $lines[] = "- #{$p->id} {$p->name}{$catTag}: {$priceStr}{$tierStr}{$varStr}{$stockTag}";
+                }
+            } else {
+                $lines[] = 'لا توجد منتجات مسجلة حالياً في هذا المتجر.';
+            }
+
+            $govs = ShippingGovernorate::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->limit(5)
+                ->get()
+                ->map(fn (ShippingGovernorate $g) => $g->name . ' (' . (int) round((float) $g->price) . " {$symbol})")
+                ->all();
+
+            if (!empty($govs)) {
+                $lines[] = 'أمثلة أسعار الشحن: ' . implode('، ', $govs);
+            }
+
+            return implode("\n", $lines);
+        });
+    }
+
     private function searchProducts(Tenant $tenant, array $args): array
     {
         $query = trim((string) ($args['query'] ?? ''));
@@ -253,45 +344,147 @@ class StorefrontSalesToolExecutor
             $qb->where('category_id', $categoryId);
         }
 
-        if ($query !== '') {
-            $like = '%' . $query . '%';
-            $qb->where(function ($sub) use ($like) {
-                $sub->where('name', 'like', $like)
-                    ->orWhere('description', 'like', $like)
-                    ->orWhere('colors', 'like', $like)
-                    ->orWhere('sizes', 'like', $like)
-                    ->orWhere('custom_variants', 'like', $like);
-            });
-        }
-
-        $products = $qb->orderByDesc('stock')
+        $allProducts = $qb->orderByRaw('CASE WHEN stock > 0 THEN 0 ELSE 1 END')
             ->orderByDesc('id')
-            ->limit(30)
+            ->limit(120)
             ->get();
 
-        $formatted = [];
-        foreach ($products as $product) {
+        $terms = $query !== '' ? $this->extractArabicSearchTerms($query) : [];
+
+        $scored = [];
+        foreach ($allProducts as $product) {
             $price = $this->resolveBasePrice($product, $currency, $tenant);
             if ($maxPrice !== null && $price > $maxPrice) {
                 continue;
             }
-            $formatted[] = $this->formatProductCard($product, $tenant, $dialectMeta);
-            if (count($formatted) >= $limit) {
-                break;
+
+            if (empty($terms)) {
+                $scored[] = ['score' => 1, 'product' => $product];
+                continue;
+            }
+
+            $haystackParts = [
+                (string) $product->name,
+                strip_tags((string) $product->description),
+                (string) ($product->category?->name_ar ?: $product->category?->name ?: ''),
+                is_array($product->colors) ? implode(' ', $product->colors) : (string) $product->colors,
+                is_array($product->sizes) ? implode(' ', $product->sizes) : (string) $product->sizes,
+                is_array($product->custom_variants) ? json_encode($product->custom_variants, JSON_UNESCAPED_UNICODE) : (string) $product->custom_variants,
+            ];
+            $haystack = $this->normalizeArabicSearch(implode(' ', $haystackParts));
+
+            $score = 0;
+            $normFullQuery = $this->normalizeArabicSearch($query);
+            if ($normFullQuery !== '' && str_contains($haystack, $normFullQuery)) {
+                $score += 10;
+            }
+            foreach ($terms as $term) {
+                if ($term !== '' && str_contains($haystack, $term)) {
+                    $score += 3;
+                }
+            }
+
+            if ($score > 0) {
+                $scored[] = ['score' => $score, 'product' => $product];
             }
         }
 
+        $fallbackUsed = false;
+        if (empty($scored) && $query !== '') {
+            $fallbackUsed = true;
+            foreach ($allProducts->take($limit) as $product) {
+                $price = $this->resolveBasePrice($product, $currency, $tenant);
+                if ($maxPrice !== null && $price > $maxPrice) {
+                    continue;
+                }
+                $scored[] = ['score' => 0, 'product' => $product];
+            }
+        }
+
+        usort($scored, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        $formatted = [];
+        foreach (array_slice($scored, 0, $limit) as $row) {
+            $formatted[] = $this->formatProductCard($row['product'], $tenant, $dialectMeta);
+        }
+
+        $resultPayload = [
+            'ok' => true,
+            'count' => count($formatted),
+            'currency' => $currency,
+            'products' => $formatted,
+        ];
+
+        if ($fallbackUsed) {
+            $resultPayload['fallback_used'] = true;
+            $resultPayload['note'] = 'لم يوجد تطابق حرفي تماماً، تم عرض أبرز المنتجات المتوفرة في المتجر';
+        }
+
         return [
-            'result' => [
-                'ok' => true,
-                'count' => count($formatted),
-                'currency' => $currency,
-                'products' => $formatted,
-            ],
+            'result' => $resultPayload,
             'ui' => [
                 'products' => $formatted,
             ],
         ];
+    }
+
+    private function normalizeArabicSearch(string $text): string
+    {
+        $clean = mb_strtolower(trim($text));
+        // إزالة التشكيل والتطويل
+        $clean = preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $clean) ?? $clean;
+        // توحيد الهمزات والتاء المربوطة والألف المقصورة
+        $clean = str_replace(['أ', 'إ', 'آ', 'ٱ'], 'ا', $clean);
+        $clean = str_replace('ة', 'ه', $clean);
+        $clean = str_replace('ى', 'ي', $clean);
+        $clean = preg_replace('/\s+/u', ' ', $clean) ?? $clean;
+
+        return trim($clean);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function extractArabicSearchTerms(string $query): array
+    {
+        $norm = $this->normalizeArabicSearch($query);
+        if ($norm === '') {
+            return [];
+        }
+
+        $stopWords = ['عايزه', 'عايزة', 'عايز', 'ابغي', 'ابي', 'وريني', 'عندك', 'عندكم', 'في', 'فيه', 'من', 'على', 'الي', 'اللي', 'ده', 'دي', 'ايه', 'إيه', 'وش', 'بكام', 'كم', 'سعر', 'لو', 'اخدت', 'اخذت', 'اتنين', 'اثنين', 'واحده', 'واحد', 'قطعتين', 'قطع', 'قطعه', 'حبه', 'حبتين'];
+        $rawTokens = preg_split('/[\s,،.\-?؟!]+/u', $norm, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        $terms = [];
+        foreach ($rawTokens as $tok) {
+            if (mb_strlen($tok) < 2 || in_array($tok, $stopWords, true)) {
+                continue;
+            }
+
+            $terms[] = $tok;
+
+            $base = $tok;
+            if (mb_strlen($base) > 4 && str_starts_with($base, 'ال')) {
+                $base = mb_substr($base, 2);
+                $terms[] = $base;
+            }
+
+            // معالجة المثنى والجمع الشائع في العامية المصرية والسعودية (مثل طرحتين / طرحات / طرحة -> طرح)
+            foreach (['تين', 'تان', 'ات', 'ون', 'ين', 'ان'] as $suffix) {
+                if (mb_strlen($base) > mb_strlen($suffix) + 2 && str_ends_with($base, $suffix)) {
+                    $stem = mb_substr($base, 0, mb_strlen($base) - mb_strlen($suffix));
+                    if (mb_strlen($stem) >= 3) {
+                        $terms[] = $stem;
+                    }
+                }
+            }
+
+            if (mb_strlen($base) > 3 && str_ends_with($base, 'ه')) {
+                $terms[] = mb_substr($base, 0, mb_strlen($base) - 1);
+            }
+        }
+
+        return array_values(array_unique(array_filter($terms, fn ($t) => mb_strlen($t) >= 2)));
     }
 
     private function getProductDetails(Tenant $tenant, array $args): array

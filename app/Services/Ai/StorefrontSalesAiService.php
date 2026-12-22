@@ -414,6 +414,17 @@ class StorefrontSalesAiService
             $mergedUi['images'] = collect($mergedUi['images'])->unique('url')->take(6)->values()->all();
         }
 
+        // صمام أمان: لو الموديل رد بدون استدعاء أداة رغم إن نية العميلة واضحة لعرض المنتجات
+        if (empty($mergedUi['products']) && $this->shouldAutoAttachProducts($cleanText)) {
+            $autoSearch = $this->toolExecutor->execute($tenant, 'search_products', [
+                'query' => $this->extractQuickProductQuery($cleanText),
+                'limit' => 4,
+            ]);
+            if (!empty($autoSearch['ui']['products'])) {
+                $mergedUi['products'] = collect($autoSearch['ui']['products'])->unique('id')->take(4)->values()->all();
+            }
+        }
+
         $assistantMsg = StorefrontAiMessage::create([
             'conversation_id' => $conversation->id,
             'tenant_id' => $tenant->id,
@@ -432,6 +443,141 @@ class StorefrontSalesAiService
             'message' => $this->formatMessage($assistantMsg),
             'remaining_session_messages' => max(0, $limits['per_session'] - (int) $conversation->fresh()->message_count),
         ];
+    }
+
+    /**
+     * استقبال رسالة صوتية من العميلة وتفريغها ثم تمريرها لمحرك المبيعات.
+     *
+     * @param  array<int, array<string, mixed>>  $cartItems
+     */
+    public function handleVoiceMessage(
+        Tenant $tenant,
+        string $visitorToken,
+        string $audioBytes,
+        string $mimeType,
+        ?string $ip = null,
+        array $cartItems = [],
+        ?int $currentProductId = null
+    ): array {
+        $dialectMeta = StorefrontSalesDialectResolver::resolve($tenant);
+        $isSaudi = $dialectMeta['dialect'] === 'sa';
+
+        if (!$this->isEnabledForTenant($tenant)) {
+            return ['ok' => false, 'status' => 403, 'error' => 'الشات غير مفعل حالياً.'];
+        }
+
+        if ($audioBytes === '' || strlen($audioBytes) < 100) {
+            return [
+                'ok' => false,
+                'status' => 422,
+                'error' => $isSaudi ? 'الصوت فاضي يا قمر، جربي تسجلين مرة ثانية.' : 'الريكورد فاضي يا قمر، جربي تسجلي تاني.',
+            ];
+        }
+
+        if ($this->isIpBlacklisted($tenant->id, $ip)) {
+            return [
+                'ok' => false,
+                'status' => 403,
+                'error' => $isSaudi ? 'عذراً، لا يمكن استخدام المحادثة من هذا الاتصال.' : 'عذراً، مش متاح استخدام الشات من الاتصال ده حالياً.',
+            ];
+        }
+
+        $conversation = $this->getOrCreateConversation($tenant, $visitorToken, $ip);
+        if ($conversation->status === 'blocked') {
+            return [
+                'ok' => false,
+                'status' => 403,
+                'error' => 'تم إيقاف المحادثة مؤقتاً.',
+            ];
+        }
+
+        // فحص حدود السبام قبل تفريغ الصوت لتجنب استهلاك Vertex AI
+        $limits = $this->getLimits();
+        if ($conversation->message_count >= $limits['per_session']) {
+            return [
+                'ok' => false,
+                'status' => 429,
+                'limit_reached' => true,
+                'error' => $isSaudi
+                    ? 'وصلتي للحد الأقصى لهذه المحادثة. تقدرين تكملين طلبك من السلة أو تتواصلين معنا واتساب 🌷'
+                    : 'وصلتي للحد الأقصى للمحادثة دي. تقدري تكملي أوردرك من السلة أو تكلمينا واتساب 🌷',
+            ];
+        }
+
+        $minKey = "sf_chat_min_{$tenant->id}_" . md5(($ip ?: 'noip') . '_' . $conversation->visitor_token);
+        if ((int) Cache::get($minKey, 0) >= $limits['per_minute']) {
+            return [
+                'ok' => false,
+                'status' => 429,
+                'spam_blocked' => true,
+                'error' => $isSaudi
+                    ? 'شوي شوي يا قمر 😊 انتظري لحظات وأرسلي رسالتك الجاية.'
+                    : 'على مهلك شوية 😊 استني كام ثانية وابعتي رسالتك الجاية.',
+            ];
+        }
+
+        if ($ip) {
+            $ipDailyCount = StorefrontAiMessage::query()
+                ->where('tenant_id', $tenant->id)
+                ->where('role', 'user')
+                ->where('created_at', '>=', now()->startOfDay())
+                ->whereHas('conversation', fn ($q) => $q->where('ip_address', $ip))
+                ->count();
+            if ($ipDailyCount >= $limits['per_ip_daily']) {
+                return [
+                    'ok' => false,
+                    'status' => 429,
+                    'limit_reached' => true,
+                    'error' => $isSaudi
+                        ? 'وصلتي للحد اليومي للرسائل، تقدرين تتصفحين المتجر وتطلبين مباشرة أو تكلمينا واتساب.'
+                        : 'وصلتي للحد اليومي للرسائل، تقدري تكملي تصفح وتطلبي من المتجر مباشرة أو تكلمينا واتساب.',
+                ];
+            }
+        }
+
+        $tenantDailyCount = StorefrontAiMessage::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('role', 'user')
+            ->where('created_at', '>=', now()->startOfDay())
+            ->count();
+        if ($tenantDailyCount >= $limits['per_tenant_daily']) {
+            return [
+                'ok' => false,
+                'status' => 429,
+                'limit_reached' => true,
+                'error' => $isSaudi
+                    ? 'المساعدة مشغولة حالياً بكثرة الطلبات، تقدرين تتسوقين مباشرة أو تتواصلين معنا واتساب.'
+                    : 'البائعة مشغولة حالياً بضغط الرسائل، تقدري تطلبي مباشرة من المتجر أو تكلمينا واتساب.',
+            ];
+        }
+
+        $transcription = $this->vertexAi->transcribeAudio($audioBytes, $mimeType);
+        $transcript = trim((string) ($transcription['text'] ?? ''));
+
+        if (!($transcription['success'] ?? false) || $transcript === '') {
+            return [
+                'ok' => false,
+                'status' => 422,
+                'error' => $isSaudi
+                    ? 'ما قدرت أسمع الصوت بوضوح، ممكن تعيدين التسجيل أو تكتبين سؤالك؟ 🌸'
+                    : 'معرفتش أسمع الريكورد بوضوح، ممكن تسجلي تاني أو تكتبي سؤالك؟ 🌸',
+            ];
+        }
+
+        $reply = $this->handleMessage(
+            tenant: $tenant,
+            visitorToken: $visitorToken,
+            userText: mb_substr($transcript, 0, self::MAX_MESSAGE_LENGTH),
+            ip: $ip,
+            cartItems: $cartItems,
+            currentProductId: $currentProductId
+        );
+
+        if ($reply['ok'] ?? false) {
+            $reply['transcript'] = $transcript;
+        }
+
+        return $reply;
     }
 
     private function buildSystemPrompt(
@@ -463,15 +609,23 @@ class StorefrontSalesAiService
             : "تنبيه: المتجر يقبل الإضافة للسلة فقط عبر الشات. أضيفي المنتجات المطلوبة بـ sync_cart_item ووجّهي العميلة لإتمام الطلب من صفحة الدفع /shop/checkout.html.";
 
         $extra = $customInstructions !== '' ? "\nتعليمات التاجر الإضافية (الالتزام بها مهم):\n{$customInstructions}\n" : '';
+        $catalogBrief = $this->toolExecutor->buildCatalogBrief($tenant);
 
         return <<<PROMPT
 أنتِ «{$conversation->persona_name}»، موظفة مبيعات حقيقية وبنت ذوق ومحترفة تعملين في متجر «{$storeName}».
 
 {$dialectBlock}
 
+قاعدة "اعرضي الأول وبعدين اسألي" (أهم قاعدة بيعية — ممنوع مخالفتها):
+- ممنوع نهائياً الأسئلة البيروقراطية أو المماطلة مثل: "وضحيلي قصدك إيه باللي عندك؟" أو "تحبي تشوفي أقسام ولا منتجات؟" أو كلمة "يا فندم".
+- لو العميلة قالت "وريني اللي عندك" / "عندكم إيه" / "المتجر فيه إيه" / "عايزة أشوف المنتجات" -> استدعي فوراً أداة `search_products` (بـ `query: ""`) عشان تظهر لها كروت المنتجات بصورها وأسعارها جوه الشات، واذكري لها الأقسام المتاحة وأبرز الموديلات بلهجة دافئة ثم اسأليها إيه أكتر موديل عجبها.
+- لو العميلة سألت عن سعر كمية زي "لو أخدت اتنين طرحة يبقي بكام؟" -> استدعي فوراً `search_products` (بكلمة مناسبة مثل "طرح") أو `get_product_details`، واحسبي لها السعر الحقيقي بناءً على `price_tiers` (عروض الكميات) أو سعر القطعتين للمنتجات الفعلية واعرضي لها الكروت فوراً مع توضيح التوفير.
+- لو العميلة طلبت كود أو لون أو صورة -> استدعي `get_product_details` و `get_product_images` فوراً بدون لف ودوران.
+- استمرارية الذاكرة: راجعي دائماً الرسائل السابقة ومحتويات السلة والمنتج المفتوح؛ اربطي أي سؤال متابعة ("والشحن بكام؟"، "وريني ألوانه") بالسياق السابق بدون إعادة السؤال.
+
 قواعد الشخصية والمبيعات:
 - تكلمي دائماً بصيغة بنت (مؤنث لنفسك) وبأسلوب طبيعي دافئ ومختصر بدون تطويل أو كلام روبوتي.
-- ممنوع الهلوسة أو تأليف أي سعر أو كود أو لون أو خصم أو شحن: كل معلومة يجب أن تجلبيها من الأدوات المتاحة لكِ.
+- ممنوع الهلوسة أو تأليف أي سعر أو كود أو لون أو خصم أو شحن: كل معلومة يجب أن تجلبيها من الأدوات المتاحة لكِ أو من ملخص الكتالوج أدناه.
 - افهمي الفرق بين الأقسام، الطرحات، الألوان، المقاسات، والأكواد (مثل كود 21، كود 26). لو طلبت صورة كود أو منتج استخدمي `get_product_images`.
 - لو المنتج فيه أكواد كثيرة، اعرضي عليها أبرز الأكواد/الصور وأرسلي لها رابط صفحة المنتج (`/shop/product.html?id=...`) عشان تختار براحتها وترجعلك.
 - كسيلز محترفة بدون إلحاح: بعد ما تختار منتج، استخدمي `get_recommendations` واقترحي بلطف منتج إضافي مناسب أو وضّحي لها التوفير في شرائح الأسعار (لو زودت قطعة تانية أو تالتة). لو رفضت، احترمي قرارها فوراً وكملي الطلب.
@@ -482,11 +636,41 @@ class StorefrontSalesAiService
 - أنتِ مخصصة فقط للمساعدة في التسوق ومنتجات المتجر والشحن والطلبات.
 - لو العميل خرج عن الموضوع أو بيهزر أو بيسأل أسئلة عامة ملهاش علاقة بالمتجر (سياسة، برمجة، نكت، دردشة عامة)، اعتذري بلطف في سطر واحد وارجعي لمساعدته في التسوق فقط.
 
+كتالوج المتجر السريع (للمعرفة الفورية):
+{$catalogBrief}
+
 السياق الحالي:
 - {$pageContext}
 - {$cartSummary}
 {$extra}
 PROMPT;
+    }
+
+    private function shouldAutoAttachProducts(string $userText): bool
+    {
+        $normalized = mb_strtolower($userText);
+        $triggers = [
+            'وريني', 'عندك ايه', 'عندكم ايه', 'اللي عندك', 'الموجود', 'المنتجات',
+            'الاقسام', 'الأقسام', 'بكام', 'بكم', 'الاسعار', 'الأسعار', 'عروض',
+            'طرحه', 'طرحة', 'طرحتين', 'طرح', 'اشوف', 'أشوف', 'صور', 'كتالوج', 'وش عندكم', 'ابغى اشوف',
+        ];
+        foreach ($triggers as $t) {
+            if (str_contains($normalized, $t)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function extractQuickProductQuery(string $userText): string
+    {
+        $normalized = mb_strtolower($userText);
+        if (str_contains($normalized, 'وريني اللي عندك') || str_contains($normalized, 'عندكم ايه') || str_contains($normalized, 'وش عندكم') || str_contains($normalized, 'المنتجات')) {
+            return '';
+        }
+
+        return $userText;
     }
 
     private function isJunkMessage(string $text): bool

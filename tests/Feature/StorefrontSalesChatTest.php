@@ -298,4 +298,147 @@ class StorefrontSalesChatTest extends TestCase
         $this->assertFalse($r3['ok']);
         $this->assertSame(429, $r3['status']);
     }
+
+    public function test_arabic_fuzzy_search_and_fallback_returns_products(): void
+    {
+        $tenant = $this->makeTenant('fuzzy-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'طرح',
+            'name_ar' => 'طرح',
+        ]);
+
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طرحة كريب تركي فاخرة',
+            'description' => 'خامة ناعمة ومريحة للصيف',
+            'price' => 150,
+            'price_after' => 150,
+            'stock' => 20,
+        ]);
+
+        $executor = new StorefrontSalesToolExecutor();
+
+        // 1. بحث بالمثنى "طرحتين" يلاقي "طرحة كريب"
+        $dualRes = $executor->execute($tenant, 'search_products', ['query' => 'طرحتين']);
+        $this->assertTrue($dualRes['result']['ok']);
+        $this->assertGreaterThan(0, $dualRes['result']['count']);
+        $this->assertStringContainsString('كريب', $dualRes['result']['products'][0]['name']);
+
+        // 2. بحث بالهاء "طرحه" يلاقي "طرحة كريب"
+        $haaRes = $executor->execute($tenant, 'search_products', ['query' => 'طرحه']);
+        $this->assertTrue($haaRes['result']['ok']);
+        $this->assertGreaterThan(0, $haaRes['result']['count']);
+        $this->assertEmpty($haaRes['result']['fallback_used'] ?? false);
+
+        // 3. Fallback ذكي لما الكلمة غير موجودة يرجع أبرز منتجات المتجر
+        $fallbackRes = $executor->execute($tenant, 'search_products', ['query' => 'جاكيت جلد شتوي']);
+        $this->assertTrue($fallbackRes['result']['ok']);
+        $this->assertTrue($fallbackRes['result']['fallback_used'] ?? false);
+        $this->assertGreaterThan(0, $fallbackRes['result']['count']);
+    }
+
+    public function test_catalog_brief_injected_into_prompt_with_tiers_and_sales_rules(): void
+    {
+        $tenant = $this->makeTenant('brief-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'طرح',
+            'name_ar' => 'طرح',
+        ]);
+
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طرحة شيفون بيزك',
+            'price' => 120,
+            'price_after' => 120,
+            'price_tiers' => [
+                ['min_qty' => 2, 'price' => 100],
+            ],
+            'stock' => 10,
+        ]);
+
+        $capturedPrompt = '';
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $vertexMock->shouldReceive('generateContent')
+            ->once()
+            ->withArgs(function ($systemInstruction) use (&$capturedPrompt) {
+                $capturedPrompt = $systemInstruction;
+
+                return true;
+            })
+            ->andReturn([
+                'success' => true,
+                'text' => 'أهلاً بيكي يا قمر، دي الطرح المتاحة عندنا!',
+                'function_calls' => [],
+                'raw_parts' => [],
+                'tokens_in' => 100,
+                'tokens_out' => 30,
+                'model_used' => 'gemini-2.5-flash',
+                'latency_ms' => 100,
+                'error' => null,
+            ]);
+
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+        $res = $service->handleMessage($tenant, 'v_brief', 'وريني اللي عندك', '1.1.1.1');
+
+        $this->assertTrue($res['ok']);
+        $this->assertStringContainsString('طرحة شيفون بيزك', $capturedPrompt);
+        $this->assertStringContainsString('2 قطع: 100', $capturedPrompt);
+        $this->assertStringContainsString('اعرضي الأول وبعدين اسألي', $capturedPrompt);
+        // صمام الأمان أرفق كروت المنتجات تلقائياً حتى لو الـ mock مرجعش أدوات
+        $this->assertNotEmpty($res['message']['rich_payload']['products'] ?? []);
+    }
+
+    public function test_voice_message_transcribes_and_returns_sales_reply(): void
+    {
+        $tenant = $this->makeTenant('voice-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'طرح',
+            'name_ar' => 'طرح',
+        ]);
+
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طرحة كريب سادة',
+            'price' => 110,
+            'price_after' => 110,
+            'stock' => 15,
+        ]);
+
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $vertexMock->shouldReceive('transcribeAudio')
+            ->once()
+            ->andReturn([
+                'success' => true,
+                'text' => 'وريني اللي عندك في الطرح',
+                'latency_ms' => 250,
+                'error' => null,
+            ]);
+        $vertexMock->shouldReceive('generateContent')
+            ->once()
+            ->andReturn([
+                'success' => true,
+                'text' => 'تحت أمرك يا قمر، دي أحلى طرح كريب متوفرة حالياً!',
+                'function_calls' => [],
+                'raw_parts' => [],
+                'tokens_in' => 90,
+                'tokens_out' => 25,
+                'model_used' => 'gemini-2.5-flash',
+                'latency_ms' => 180,
+                'error' => null,
+            ]);
+
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+        $fakeAudio = str_repeat('a', 512);
+        $res = $service->handleVoiceMessage($tenant, 'v_voice_1', $fakeAudio, 'audio/webm', '2.2.2.2');
+
+        $this->assertTrue($res['ok']);
+        $this->assertSame('وريني اللي عندك في الطرح', $res['transcript']);
+        $this->assertStringContainsString('طرح كريب', $res['message']['content']);
+    }
 }

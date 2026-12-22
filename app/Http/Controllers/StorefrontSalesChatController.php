@@ -59,6 +59,51 @@ class StorefrontSalesChatController extends Controller
         return response()->json($result, $status)->header('Access-Control-Allow-Origin', '*');
     }
 
+    public function voice(Request $request)
+    {
+        $tenant = $this->resolveTenant($request);
+        if (!$tenant) {
+            return response()->json(['ok' => false, 'error' => 'المتجر غير موجود.'], 404);
+        }
+
+        $validated = $request->validate([
+            'visitor_token' => 'required|string|max:80',
+            'audio' => 'required|file|max:3072',
+            'cart_items' => 'nullable',
+            'current_product_id' => 'nullable|integer',
+        ]);
+
+        $rawCart = $validated['cart_items'] ?? [];
+        if (is_string($rawCart)) {
+            $decoded = json_decode($rawCart, true);
+            $cartItems = is_array($decoded) ? array_slice($decoded, 0, 30) : [];
+        } elseif (is_array($rawCart)) {
+            $cartItems = array_slice($rawCart, 0, 30);
+        } else {
+            $cartItems = [];
+        }
+
+        $file = $request->file('audio');
+        $audioBytes = $file ? (string) file_get_contents($file->getRealPath()) : '';
+        $mimeType = $file ? (string) ($file->getClientMimeType() ?: $file->getMimeType() ?: 'audio/webm') : 'audio/webm';
+        $ip = $this->resolveClientIp($request);
+
+        $result = $this->salesAiService->handleVoiceMessage(
+            tenant: $tenant,
+            visitorToken: $validated['visitor_token'],
+            audioBytes: $audioBytes,
+            mimeType: $mimeType,
+            ip: $ip,
+            cartItems: $cartItems,
+            currentProductId: isset($validated['current_product_id']) ? (int) $validated['current_product_id'] : null,
+        );
+
+        $status = (int) ($result['status'] ?? ($result['ok'] ? 200 : 400));
+        unset($result['status']);
+
+        return response()->json($result, $status)->header('Access-Control-Allow-Origin', '*');
+    }
+
     public function reset(Request $request)
     {
         $tenant = $this->resolveTenant($request);

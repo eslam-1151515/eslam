@@ -125,14 +125,26 @@
     } catch (e) {}
   }
 
+  var SEND_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="transform:scaleX(-1);display:block;"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>';
+  var MIC_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
+  var MAX_RECORD_SECONDS = 30;
+
   var state = {
     open: false,
     loaded: false,
     sending: false,
+    recording: false,
+    recordSeconds: 0,
     visitorToken: getVisitorToken(),
     config: null,
     messages: []
   };
+
+  var mediaRecorder = null;
+  var mediaStream = null;
+  var audioChunks = [];
+  var recordTimer = null;
+  var recordCancelled = false;
 
   var root = document.createElement('div');
   root.id = 'os-sales-chat-root';
@@ -261,6 +273,28 @@
     }
 
     var placeholder = state.config.dialect === 'sa' ? 'اكتبي سؤالك أو اسم المنتج...' : 'اكتبي سؤالك أو الكود اللي بتدوري عليه...';
+    var footerHtml = '';
+    if (state.recording) {
+      var mins = String(Math.floor(state.recordSeconds / 60)).padStart(2, '0');
+      var secs = String(state.recordSeconds % 60).padStart(2, '0');
+      footerHtml =
+        '<div class="os-sc-footer">' +
+          '<div class="os-sc-recording-bar">' +
+            '<span class="os-sc-rec-dot"></span>' +
+            '<span class="os-sc-rec-time">' + mins + ':' + secs + '</span>' +
+            '<span class="os-sc-rec-label">' + (state.config.dialect === 'sa' ? 'جاري التسجيل...' : 'جاري التسجيل...') + '</span>' +
+            '<button class="os-sc-rec-cancel" id="osScRecCancelBtn" type="button" title="إلغاء">&times;</button>' +
+            '<button class="os-sc-send-btn" id="osScRecSendBtn" type="button" title="إرسال التسجيل">' + SEND_ICON_SVG + '</button>' +
+          '</div>' +
+        '</div>';
+    } else {
+      footerHtml =
+        '<form class="os-sc-footer" id="osScForm">' +
+          '<input class="os-sc-input" id="osScInput" type="text" maxlength="500" placeholder="' + escapeHtml(placeholder) + '" autocomplete="off" ' + (state.sending ? 'disabled' : '') + '>' +
+          '<button class="os-sc-mic-btn" id="osScMicBtn" type="button" title="تسجيل رسالة صوتية" ' + (state.sending ? 'disabled' : '') + '>' + MIC_ICON_SVG + '</button>' +
+          '<button class="os-sc-send-btn" type="submit" title="إرسال" ' + (state.sending ? 'disabled' : '') + '>' + SEND_ICON_SVG + '</button>' +
+        '</form>';
+    }
 
     root.innerHTML =
       '<div class="os-sc-window">' +
@@ -278,24 +312,37 @@
           '</div>' +
         '</div>' +
         '<div class="os-sc-messages" id="osScMessages">' + msgsHtml + '</div>' +
-        '<form class="os-sc-footer" id="osScForm">' +
-          '<input class="os-sc-input" id="osScInput" type="text" maxlength="500" placeholder="' + escapeHtml(placeholder) + '" autocomplete="off" ' + (state.sending ? 'disabled' : '') + '>' +
-          '<button class="os-sc-send-btn" type="submit" ' + (state.sending ? 'disabled' : '') + '>➤</button>' +
-        '</form>' +
+        footerHtml +
       '</div>';
 
-    document.getElementById('osScCloseBtn').addEventListener('click', function () { state.open = false; render(); });
+    document.getElementById('osScCloseBtn').addEventListener('click', function () { stopRecording(true); state.open = false; render(); });
     document.getElementById('osScResetBtn').addEventListener('click', resetChat);
 
-    var form = document.getElementById('osScForm');
-    var input = document.getElementById('osScInput');
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var txt = (input.value || '').trim();
-      if (!txt || state.sending) return;
-      input.value = '';
-      sendMessage(txt);
-    });
+    if (state.recording) {
+      var cancelBtn = document.getElementById('osScRecCancelBtn');
+      var sendRecBtn = document.getElementById('osScRecSendBtn');
+      if (cancelBtn) cancelBtn.addEventListener('click', function () { stopRecording(true); });
+      if (sendRecBtn) sendRecBtn.addEventListener('click', function () { stopRecording(false); });
+    } else {
+      var form = document.getElementById('osScForm');
+      var input = document.getElementById('osScInput');
+      var micBtn = document.getElementById('osScMicBtn');
+      if (form) {
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var txt = (input.value || '').trim();
+          if (!txt || state.sending) return;
+          input.value = '';
+          sendMessage(txt);
+        });
+      }
+      if (micBtn) {
+        micBtn.addEventListener('click', function () {
+          if (state.sending) return;
+          startRecording();
+        });
+      }
+    }
 
     root.querySelectorAll('[data-quick-send]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -349,6 +396,153 @@
       .catch(function () {
         state.sending = false;
         state.messages.push({ role: 'assistant', content: 'تعذر الاتصال حالياً، تأكدي من الإنترنت وحاولي تاني.' });
+        render();
+      });
+  }
+
+  function startRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      state.messages.push({ role: 'assistant', content: 'متصفحك مش بيدعم تسجيل الصوت حالياً، اكتبي سؤالك وهساعدك فوراً 🌸' });
+      render();
+      return;
+    }
+
+    navigator.mediaDevices.getUserMedia({ audio: true })
+      .then(function (stream) {
+        mediaStream = stream;
+        audioChunks = [];
+        recordCancelled = false;
+
+        var preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+        var mimeType = '';
+        for (var i = 0; i < preferredTypes.length; i++) {
+          if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(preferredTypes[i])) {
+            mimeType = preferredTypes[i];
+            break;
+          }
+        }
+
+        mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType: mimeType }) : new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = function (ev) {
+          if (ev.data && ev.data.size > 0) audioChunks.push(ev.data);
+        };
+        mediaRecorder.onstop = function () {
+          cleanupMediaStream();
+          var wasCancelled = recordCancelled;
+          var recordedMime = (mediaRecorder && mediaRecorder.mimeType) || mimeType || 'audio/webm';
+          var chunks = audioChunks.slice();
+          audioChunks = [];
+          mediaRecorder = null;
+
+          if (wasCancelled || !chunks.length) return;
+          var blob = new Blob(chunks, { type: recordedMime });
+          if (blob.size < 100) return;
+          sendVoiceBlob(blob, recordedMime);
+        };
+
+        mediaRecorder.start();
+        state.recording = true;
+        state.recordSeconds = 0;
+        render();
+
+        recordTimer = setInterval(function () {
+          state.recordSeconds += 1;
+          var timeEl = root.querySelector('.os-sc-rec-time');
+          if (timeEl) {
+            var m = String(Math.floor(state.recordSeconds / 60)).padStart(2, '0');
+            var s = String(state.recordSeconds % 60).padStart(2, '0');
+            timeEl.textContent = m + ':' + s;
+          }
+          if (state.recordSeconds >= MAX_RECORD_SECONDS) {
+            stopRecording(false);
+          }
+        }, 1000);
+      })
+      .catch(function () {
+        state.messages.push({ role: 'assistant', content: 'محتاجين إذن المايكروفون عشان تسجلي ريكورد، أو اكتبي سؤالك عادي 🌸' });
+        render();
+      });
+  }
+
+  function cleanupMediaStream() {
+    if (recordTimer) {
+      clearInterval(recordTimer);
+      recordTimer = null;
+    }
+    if (mediaStream) {
+      try {
+        mediaStream.getTracks().forEach(function (t) { t.stop(); });
+      } catch (e) {}
+      mediaStream = null;
+    }
+  }
+
+  function stopRecording(cancel) {
+    recordCancelled = !!cancel;
+    if (recordTimer) {
+      clearInterval(recordTimer);
+      recordTimer = null;
+    }
+    if (state.recording) {
+      state.recording = false;
+      render();
+    }
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      try { mediaRecorder.stop(); } catch (e) { cleanupMediaStream(); }
+    } else {
+      cleanupMediaStream();
+    }
+  }
+
+  function sendVoiceBlob(blob, mimeType) {
+    var placeholderIdx = state.messages.length;
+    state.messages.push({ role: 'user', content: '🎤 جاري إرسال الرسالة الصوتية...' });
+    state.sending = true;
+    render();
+
+    var ext = (mimeType && mimeType.indexOf('mp4') !== -1) ? 'm4a' : 'webm';
+    var fd = new FormData();
+    fd.append('visitor_token', state.visitorToken);
+    fd.append('audio', blob, 'voice.' + ext);
+    fd.append('cart_items', JSON.stringify(getCartItems()));
+    var pid = getCurrentProductId();
+    if (pid) fd.append('current_product_id', String(pid));
+
+    fetch('/public-api/sales-chat/voice', {
+      method: 'POST',
+      headers: { 'Accept': 'application/json' },
+      body: fd
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        state.sending = false;
+        if (res.data && res.data.ok && res.data.message) {
+          if (state.messages[placeholderIdx]) {
+            state.messages[placeholderIdx].content = '🎤 ' + (res.data.transcript || 'رسالة صوتية');
+          }
+          var msg = res.data.message;
+          state.messages.push(msg);
+          if (msg.rich_payload) {
+            if (msg.rich_payload.cart_actions) applyCartActions(msg.rich_payload.cart_actions);
+            if (msg.rich_payload.order_created) handleOrderCreated(msg.rich_payload.order_created);
+          }
+        } else {
+          if (state.messages[placeholderIdx]) {
+            state.messages.splice(placeholderIdx, 1);
+          }
+          state.messages.push({
+            role: 'assistant',
+            content: (res.data && res.data.error) ? res.data.error : 'معرفتش أسمع الريكورد بوضوح، حاولي تاني.'
+          });
+        }
+        render();
+      })
+      .catch(function () {
+        state.sending = false;
+        if (state.messages[placeholderIdx]) {
+          state.messages.splice(placeholderIdx, 1);
+        }
+        state.messages.push({ role: 'assistant', content: 'تعذر إرسال الريكورد حالياً، تأكدي من الإنترنت وحاولي تاني.' });
         render();
       });
   }

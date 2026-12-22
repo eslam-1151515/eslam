@@ -897,6 +897,7 @@ Route::prefix('admin')->group(function () {
         Route::prefix('public-api/sales-chat')->group(function () {
             Route::get('/init', [\App\Http\Controllers\StorefrontSalesChatController::class, 'init']);
             Route::post('/message', [\App\Http\Controllers\StorefrontSalesChatController::class, 'message']);
+            Route::post('/voice', [\App\Http\Controllers\StorefrontSalesChatController::class, 'voice'])->name('storefront.sales-chat.voice');
             Route::post('/reset', [\App\Http\Controllers\StorefrontSalesChatController::class, 'reset']);
         });
 
