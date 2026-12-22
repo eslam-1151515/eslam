@@ -266,8 +266,11 @@ class VertexAiService
         ];
 
         if (str_starts_with($model, 'gemini-2.5-')) {
+            $budget = !empty($functionDeclarations)
+                ? (int) config('services.vertex_ai.thinking_budget', 512)
+                : 0;
             $generationConfig['thinkingConfig'] = [
-                'thinkingBudget' => 0,
+                'thinkingBudget' => max(0, $budget),
             ];
         }
 

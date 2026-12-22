@@ -8,6 +8,8 @@ export default function CouponsIndex({ coupons, stats, filters }) {
     const [search, setSearch] = useState(filters?.q || '');
     const [editingCoupon, setEditingCoupon] = useState(null);
     const [showFormModal, setShowFormModal] = useState(false);
+    const [confirmDeleteCoupon, setConfirmDeleteCoupon] = useState(null);
+    const [deletingId, setDeletingId] = useState(null);
 
     // Form hook
     const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
@@ -69,8 +71,20 @@ export default function CouponsIndex({ coupons, stats, filters }) {
     };
 
     const handleDelete = (coupon) => {
-        if (!confirm(`هل أنت متأكد من حذف الكوبون "${coupon.code}"؟`)) return;
-        router.delete(`/admin/coupons/${coupon.id}`);
+        setConfirmDeleteCoupon(coupon);
+    };
+
+    const executeDelete = () => {
+        if (!confirmDeleteCoupon) return;
+        const target = confirmDeleteCoupon;
+        setDeletingId(target.id);
+        router.delete(`/admin/coupons/${target.id}`, {
+            preserveScroll: true,
+            onFinish: () => {
+                setDeletingId(null);
+                setConfirmDeleteCoupon(null);
+            },
+        });
     };
 
     const handleToggle = (coupon) => {
@@ -510,6 +524,34 @@ export default function CouponsIndex({ coupons, stats, filters }) {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+            {confirmDeleteCoupon && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4" dir="rtl">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
+                        <h3 className="text-base font-extrabold text-gray-900">تأكيد حذف الكوبون</h3>
+                        <p className="text-sm text-gray-600 leading-relaxed">
+                            هل أنت متأكد من حذف الكوبون «{confirmDeleteCoupon.code}» نهائياً؟
+                        </p>
+                        <div className="flex items-center justify-end gap-2 pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCoupon(null)}
+                                disabled={deletingId === confirmDeleteCoupon.id}
+                                className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 transition-colors"
+                            >
+                                إلغاء
+                            </button>
+                            <button
+                                type="button"
+                                onClick={executeDelete}
+                                disabled={deletingId === confirmDeleteCoupon.id}
+                                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors disabled:opacity-50"
+                            >
+                                {deletingId === confirmDeleteCoupon.id ? 'جاري الحذف...' : 'نعم، احذف الكوبون'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

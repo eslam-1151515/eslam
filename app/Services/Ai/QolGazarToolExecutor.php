@@ -129,15 +129,21 @@ class QolGazarToolExecutor
                         'shipping_type' => ['type' => 'STRING', 'description' => 'governorate (default) or free'],
                         'main_image_path' => ['type' => 'STRING', 'description' => 'Uploaded path under ai-uploads/{tenant_id}/'],
                         'gallery_paths' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                        'allow_duplicate' => ['type' => 'BOOLEAN', 'description' => 'Set true ONLY if the merchant explicitly confirmed creating a duplicate product with the same name.'],
                         'sizes' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
                         'colors' => [
                             'type' => 'ARRAY',
+                            'description' => 'Color names as plain Arabic strings, e.g. ["أحمر", "أسود"].',
+                            'items' => ['type' => 'STRING'],
+                        ],
+                        'color_images' => [
+                            'type' => 'ARRAY',
+                            'description' => 'Optional mapping of color name to uploaded image path under ai-uploads/{tenant_id}/.',
                             'items' => [
                                 'type' => 'OBJECT',
                                 'properties' => [
-                                    'name' => ['type' => 'STRING'],
-                                    'hex' => ['type' => 'STRING'],
-                                    'image' => ['type' => 'STRING'],
+                                    'color' => ['type' => 'STRING'],
+                                    'image_path' => ['type' => 'STRING'],
                                 ],
                             ],
                         ],
@@ -151,14 +157,29 @@ class QolGazarToolExecutor
                                 ],
                             ],
                         ],
-                        'variants_stock' => ['type' => 'ARRAY', 'items' => ['type' => 'OBJECT']],
+                        'variants_stock' => [
+                            'type' => 'ARRAY',
+                            'description' => 'Stock and price per variant combination. Always pass qty (or stock) and price for each combination.',
+                            'items' => [
+                                'type' => 'OBJECT',
+                                'properties' => [
+                                    'size' => ['type' => 'STRING'],
+                                    'color' => ['type' => 'STRING'],
+                                    'qty' => ['type' => 'INTEGER', 'description' => 'Stock quantity for this exact combination'],
+                                    'price' => ['type' => 'INTEGER', 'description' => 'Selling price for this exact combination'],
+                                ],
+                            ],
+                        ],
                         'price_tiers' => [
                             'type' => 'ARRAY',
+                            'description' => 'Quantity offer tiers. Pass either unit_price (discounted price PER piece) OR total_price (total bundle price for min_qty pieces).',
                             'items' => [
                                 'type' => 'OBJECT',
                                 'properties' => [
                                     'min_qty' => ['type' => 'INTEGER'],
-                                    'price' => ['type' => 'INTEGER'],
+                                    'unit_price' => ['type' => 'INTEGER', 'description' => 'Discounted price for ONE piece when buying min_qty pieces'],
+                                    'total_price' => ['type' => 'INTEGER', 'description' => 'Total price for all min_qty pieces combined'],
+                                    'price' => ['type' => 'INTEGER', 'description' => 'Legacy total bundle price for min_qty pieces'],
                                 ],
                             ],
                         ],
@@ -168,12 +189,15 @@ class QolGazarToolExecutor
             ],
             [
                 'name' => 'update_product',
-                'description' => 'Stage updating an existing single product (requires merchant confirmation). Search by product_id or product_name.',
+                'description' => 'Stage updating an existing single product (requires merchant confirmation). Search by product_name; never ask the merchant for an internal ID. Use current_price/current_stock to disambiguate duplicate products with the exact same name.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
                         'product_id' => ['type' => 'INTEGER'],
                         'product_name' => ['type' => 'STRING'],
+                        'current_price' => ['type' => 'INTEGER', 'description' => 'Optional current price to distinguish duplicate products with same name'],
+                        'current_stock' => ['type' => 'INTEGER', 'description' => 'Optional current stock to distinguish duplicate products with same name'],
+                        'filter_category_name' => ['type' => 'STRING', 'description' => 'Optional category name to distinguish duplicate products'],
                         'name' => ['type' => 'STRING'],
                         'price' => ['type' => 'INTEGER'],
                         'price_before' => ['type' => 'INTEGER'],
@@ -221,12 +245,15 @@ class QolGazarToolExecutor
             ],
             [
                 'name' => 'delete_product',
-                'description' => 'Stage deleting ONE single product (requires merchant confirmation).',
+                'description' => 'Stage deleting ONE single product (requires merchant confirmation). Search by product_name; never ask the merchant for an internal ID.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
                         'product_id' => ['type' => 'INTEGER'],
                         'product_name' => ['type' => 'STRING'],
+                        'current_price' => ['type' => 'INTEGER'],
+                        'current_stock' => ['type' => 'INTEGER'],
+                        'filter_category_name' => ['type' => 'STRING'],
                     ],
                 ],
             ],
@@ -280,6 +307,7 @@ class QolGazarToolExecutor
                         'description' => ['type' => 'STRING'],
                         'image_path' => ['type' => 'STRING'],
                         'use_store_logo' => ['type' => 'BOOLEAN'],
+                        'allow_duplicate' => ['type' => 'BOOLEAN', 'description' => 'Set true ONLY if merchant explicitly confirmed creating a duplicate subcategory.'],
                     ],
                     'required' => ['name'],
                 ],
@@ -473,7 +501,7 @@ class QolGazarToolExecutor
             ],
             [
                 'name' => 'delete_coupon',
-                'description' => 'Stage deleting a single coupon (requires confirmation).',
+                'description' => 'Stage deleting a single coupon immediately by code (requires merchant confirmation button). Call this directly when merchant asks to delete a coupon.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
@@ -535,7 +563,7 @@ class QolGazarToolExecutor
             ],
             [
                 'name' => 'update_store_settings',
-                'description' => 'Stage updating store settings: name, logo, phone, whatsapp, social links, address, or tracking pixel IDs (requires confirmation).',
+                'description' => 'Stage updating store settings: name, logo (LOGO ONLY - NEVER for cover/banner!), phone, whatsapp, social links, address, or tracking pixel IDs (requires confirmation). For cover/banner use update_store_cover.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
@@ -550,10 +578,28 @@ class QolGazarToolExecutor
                         'tiktok_pixel_id' => ['type' => 'STRING'],
                         'snapchat_pixel_id' => ['type' => 'STRING'],
                         'google_analytics_id' => ['type' => 'STRING'],
-                        'logo_path' => ['type' => 'STRING'],
-                        'remove_logo' => ['type' => 'BOOLEAN'],
+                        'logo_path' => ['type' => 'STRING', 'description' => 'Uploaded image path for STORE LOGO ONLY. Never pass cover/banner image here.'],
+                        'remove_logo' => ['type' => 'BOOLEAN', 'description' => 'Set true only when merchant explicitly asks to remove/delete the store logo.'],
                     ],
                 ],
+            ],
+            [
+                'name' => 'update_store_cover',
+                'description' => 'Stage updating the main storefront COVER / HERO BANNER image ONLY (does NOT change the store logo). Use the uploaded image path directly without asking the merchant for a file path.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'image_path' => ['type' => 'STRING', 'description' => 'Uploaded image path under ai-uploads/{tenant_id}/'],
+                        'title' => ['type' => 'STRING', 'description' => 'Optional banner title'],
+                        'link' => ['type' => 'STRING', 'description' => 'Optional banner click link'],
+                    ],
+                    'required' => ['image_path'],
+                ],
+            ],
+            [
+                'name' => 'delete_store_logo',
+                'description' => 'Stage deleting/removing the current store LOGO only (requires merchant confirmation button). Does NOT touch banners or products.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => (object) []],
             ],
             [
                 'name' => 'list_conversion_api_pixels',
@@ -871,6 +917,8 @@ class QolGazarToolExecutor
             'update_banner' => $this->stageUpdateBanner($tenant, $user, $conversationId, $messageId, $args),
             'delete_banner' => $this->stageDeleteBanner($tenant, $user, $conversationId, $messageId, $args),
             'update_store_settings' => $this->stageUpdateStoreSettings($tenant, $user, $conversationId, $messageId, $args),
+            'update_store_cover' => $this->stageUpdateStoreCover($tenant, $user, $conversationId, $messageId, $args),
+            'delete_store_logo' => $this->stageDeleteStoreLogo($tenant, $user, $conversationId, $messageId),
             'upsert_conversion_api_pixel' => $this->stageUpsertConversionApiPixel($tenant, $user, $conversationId, $messageId, $args),
             'delete_conversion_api_pixel' => $this->stageDeleteConversionApiPixel($tenant, $user, $conversationId, $messageId, $args),
             'update_auto_confirm_settings' => $this->stageUpdateAutoConfirmSettings($tenant, $user, $conversationId, $messageId, $args),
@@ -933,6 +981,8 @@ class QolGazarToolExecutor
                     'update_banner' => $this->applyUpdateBanner($tenant, $payload),
                     'delete_banner' => $this->applyDeleteBanner($tenant, $payload),
                     'update_store_settings' => $this->applyUpdateStoreSettings($tenant, $payload),
+                    'update_store_cover' => $this->applyUpdateStoreCover($tenant, $payload),
+                    'delete_store_logo' => $this->applyDeleteStoreLogo($tenant),
                     'upsert_conversion_api_pixel' => $this->applyUpsertConversionApiPixel($tenant, $payload),
                     'delete_conversion_api_pixel' => $this->applyDeleteConversionApiPixel($tenant, $payload),
                     'update_auto_confirm_settings' => $this->applyUpdateAutoConfirmSettings($tenant, $payload),
@@ -1068,12 +1118,51 @@ class QolGazarToolExecutor
 
         $normQuery = $this->normalizeArabicText($cleanQuery);
         $normNoAl = $this->stripArabicDefiniteArticle($normQuery);
+        $stopWords = [
+            'في', 'من', 'على', 'بوكس', 'المنتج', 'منتج', 'بتاع', 'بتاعه', 'بتاعت',
+            'اللي', 'ده', 'دي', 'دول', 'اسمه', 'باسم', 'سعره', 'مخزونه', 'وصفه',
+        ];
         $queryTokens = array_values(array_filter(
             explode(' ', $normNoAl),
-            fn (string $t) => mb_strlen($t) >= 2 && !in_array($t, ['في', 'من', 'على', 'بوكس', 'المنتج', 'منتج'], true)
+            fn (string $t) => mb_strlen($t) >= 2 && !in_array($t, $stopWords, true)
         ));
         if (empty($queryTokens)) {
             $queryTokens = array_values(array_filter(explode(' ', $normNoAl)));
+        }
+
+        // Priority 1: Exact normalized name matches (returns only exact matches so 1 exact match never collides with partial siblings)
+        $exactMatches = [];
+        foreach ($all as $product) {
+            $normName = $this->normalizeArabicText((string) $product->name);
+            $normNameNoAl = $this->stripArabicDefiniteArticle($normName);
+            if ($normName === $normQuery || $normNameNoAl === $normNoAl) {
+                $exactMatches[] = $product;
+            }
+        }
+        if (!empty($exactMatches)) {
+            return array_slice($exactMatches, 0, $limit);
+        }
+
+        // Priority 2: Products whose normalized name contains ALL distinctive query tokens
+        if (!empty($queryTokens)) {
+            $allTokenMatches = [];
+            foreach ($all as $product) {
+                $normName = $this->normalizeArabicText((string) $product->name);
+                $normNameNoAl = $this->stripArabicDefiniteArticle($normName);
+                $matchedAll = true;
+                foreach ($queryTokens as $token) {
+                    if (!str_contains($normNameNoAl, $token) && !str_contains($normName, $token)) {
+                        $matchedAll = false;
+                        break;
+                    }
+                }
+                if ($matchedAll) {
+                    $allTokenMatches[] = $product;
+                }
+            }
+            if (!empty($allTokenMatches)) {
+                return array_slice($allTokenMatches, 0, $limit);
+            }
         }
 
         $scored = [];
@@ -1084,9 +1173,7 @@ class QolGazarToolExecutor
             $haystack = $normName . ' ' . $normNameNoAl . ' ' . $normDesc;
 
             $score = 0;
-            if ($normName === $normQuery || $normNameNoAl === $normNoAl) {
-                $score += 100;
-            } elseif (str_contains($normName, $normQuery) || str_contains($normNameNoAl, $normNoAl)) {
+            if (str_contains($normName, $normQuery) || str_contains($normNameNoAl, $normNoAl)) {
                 $score += 60;
             }
 
@@ -1275,7 +1362,7 @@ class QolGazarToolExecutor
         return empty($lines) ? null : implode("\n", $lines);
     }
 
-    private function normalizePriceTiersInput(array $tiers): array
+    private function normalizePriceTiersInput(array $tiers, int $basePrice = 0): array
     {
         $normalized = [];
         foreach ($tiers as $tier) {
@@ -1283,10 +1370,28 @@ class QolGazarToolExecutor
                 continue;
             }
             $minQty = (int) ($tier['min_qty'] ?? 0);
-            $price = (int) round((float) ($tier['price'] ?? 0));
-            if ($minQty >= 1 && $price > 0) {
-                $normalized[] = ['min_qty' => $minQty, 'price' => $price];
+            if ($minQty < 1) {
+                continue;
             }
+
+            $unitPrice = isset($tier['unit_price']) ? (int) round((float) $tier['unit_price']) : 0;
+            $totalPrice = isset($tier['total_price']) ? (int) round((float) $tier['total_price']) : 0;
+            $legacyPrice = isset($tier['price']) ? (int) round((float) $tier['price']) : 0;
+
+            if ($unitPrice > 0) {
+                $finalTotal = $unitPrice * $minQty;
+            } elseif ($totalPrice > 0) {
+                $finalTotal = $totalPrice;
+            } elseif ($legacyPrice > 0) {
+                // If caller passed a per-piece price (smaller than base selling price) for qty >= 2, convert to bundle total
+                $finalTotal = ($basePrice > 0 && $minQty >= 2 && $legacyPrice < $basePrice)
+                    ? ($legacyPrice * $minQty)
+                    : $legacyPrice;
+            } else {
+                continue;
+            }
+
+            $normalized[] = ['min_qty' => $minQty, 'price' => $finalTotal];
         }
         usort($normalized, fn ($a, $b) => $a['min_qty'] <=> $b['min_qty']);
         return $normalized;
@@ -1318,10 +1423,11 @@ class QolGazarToolExecutor
             if (!is_array($row)) {
                 continue;
             }
+            $rawQty = $row['qty'] ?? $row['stock'] ?? $row['quantity'] ?? null;
             $item = [
                 'size' => isset($row['size']) && trim((string) $row['size']) !== '' ? trim((string) $row['size']) : null,
                 'color' => isset($row['color']) && trim((string) $row['color']) !== '' ? trim((string) $row['color']) : null,
-                'qty' => isset($row['qty']) ? max(0, (int) $row['qty']) : 100,
+                'qty' => $rawQty !== null && $rawQty !== '' ? max(0, (int) $rawQty) : 100,
             ];
             if (isset($row['price']) && (int) round((float) $row['price']) > 0) {
                 $item['price'] = (int) round((float) $row['price']);
@@ -1384,7 +1490,7 @@ class QolGazarToolExecutor
             'category_name' => $p->category?->name_ar ?: $p->category?->name,
             'description' => $p->description,
             'sizes' => $p->sizes ?: [],
-            'colors' => $p->colors ?: [],
+            'colors' => Product::extractColorNames($p->colors),
             'custom_variants' => $p->custom_variants ?: [],
             'variants_stock' => $p->variants_stock ?: [],
             'price_tiers' => $p->price_tiers ?: [],
@@ -2151,21 +2257,89 @@ class QolGazarToolExecutor
             return ['result' => ['error' => 'اسم المنتج وسعر البيع (رقم صحيح أكبر من صفر) مطلوبان.'], 'action_log' => null];
         }
 
-        $priceBefore = isset($args['price_before']) ? (int) round((float) $args['price_before']) : 0;
-        if ($priceBefore > 0 && $priceBefore <= $price) {
-            $priceBefore = 0;
+        $priceBefore = null;
+        if (array_key_exists('price_before', $args) && $args['price_before'] !== null && $args['price_before'] !== '') {
+            $pbRaw = (int) round((float) $args['price_before']);
+            if ($pbRaw > 0 && $pbRaw <= $price) {
+                return ['result' => ['error' => "سعر قبل الخصم ({$pbRaw} {$curr['symbol']}) لازم يكون أكبر من سعر البيع الحالي ({$price} {$curr['symbol']})."], 'action_log' => null];
+            }
+            if ($pbRaw > $price) {
+                $priceBefore = $pbRaw;
+            }
         }
 
-        $cat = $this->findMatchingCategory(
-            $tenant,
-            isset($args['category_id']) ? (int) $args['category_id'] : null,
-            $args['category_name'] ?? null
-        );
+        // Duplicate product detection (Bug 5)
+        $normTargetName = $this->stripArabicDefiniteArticle($this->normalizeArabicText($name));
+        $duplicate = Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenant->id)
+            ->with('category')
+            ->get()
+            ->first(fn (Product $p) => $this->stripArabicDefiniteArticle($this->normalizeArabicText((string) $p->name)) === $normTargetName);
+
+        if ($duplicate && empty($args['allow_duplicate'])) {
+            $dupCat = $duplicate->category?->name_ar ?: $duplicate->category?->name ?: 'بدون قسم';
+            return [
+                'result' => [
+                    'duplicate_detected' => true,
+                    'existing_product' => [
+                        'name' => $duplicate->name,
+                        'price' => (int) round((float) $duplicate->price),
+                        'stock' => (int) $duplicate->stock,
+                        'category_name' => $dupCat,
+                    ],
+                    'message' => "تنبيه: يوجد منتج بنفس الاسم بالفعل («{$duplicate->name}» بسعر " . (int) round((float) $duplicate->price) . " {$curr['symbol']} ومخزون {$duplicate->stock} في قسم «{$dupCat}»). اسأل التاجر يختار واحدة من التلاتة: (1) إلغاء، (2) تعديل المنتج الموجود، (3) إنشاء نسخة مكررة جديدة بقرار صريح منه (وعندها فقط أعد الاستدعاء مع allow_duplicate=true).",
+                ],
+                'action_log' => null,
+            ];
+        }
+
+        // Category resolution without silent wrong fallback (Bug 7)
+        $requestedCatId = isset($args['category_id']) ? (int) $args['category_id'] : null;
+        $requestedCatName = trim((string) ($args['category_name'] ?? ''));
+        $cat = $this->findMatchingCategory($tenant, $requestedCatId, $requestedCatName ?: null);
+
+        if (!$cat && ($requestedCatId || $requestedCatName !== '')) {
+            $storedMain = Setting::get('main_categories', null, $tenant->id);
+            $mainList = $storedMain ? (json_decode($storedMain, true) ?: ['ملابس']) : ['ملابس'];
+            $normReq = $this->stripArabicDefiniteArticle($this->normalizeArabicText($requestedCatName));
+            $matchedMain = null;
+            foreach ($mainList as $mName) {
+                if ($this->stripArabicDefiniteArticle($this->normalizeArabicText((string) $mName)) === $normReq) {
+                    $matchedMain = (string) $mName;
+                    break;
+                }
+            }
+            if ($matchedMain !== null) {
+                $subs = Category::withoutGlobalScopes()
+                    ->where('tenant_id', $tenant->id)
+                    ->where('main_category', $matchedMain)
+                    ->get();
+                if ($subs->count() === 1) {
+                    $cat = $subs->first();
+                } else {
+                    return [
+                        'result' => [
+                            'error' => "«{$matchedMain}» هو قسم رئيسي وليس تصنيفاً فرعياً للمنتجات. أنشئ تصنيفاً فرعياً داخله أولاً (عبر create_category) أو اطلب من التاجر تحديد تصنيف فرعي موجود، وممنوع وضع المنتج في قسم آخر لم يطلبه التاجر.",
+                        ],
+                        'action_log' => null,
+                    ];
+                }
+            } else {
+                $available = Category::withoutGlobalScopes()->where('tenant_id', $tenant->id)->pluck('name_ar')->filter()->values()->all();
+                return [
+                    'result' => [
+                        'error' => "لم يتم العثور على التصنيف «{$requestedCatName}». ممنوع وضع المنتج في قسم آخر تلقائياً. التصنيفات المتاحة: " . implode('، ', $available),
+                    ],
+                    'action_log' => null,
+                ];
+            }
+        }
+
         if (!$cat) {
             $cat = Category::withoutGlobalScopes()->where('tenant_id', $tenant->id)->orderBy('id')->first();
         }
         if (!$cat) {
-            return ['result' => ['error' => 'لا يوجد قسم لإضافة المنتج فيه حالياً. أنشئ قسماً أولاً ثم أضف المنتج.'], 'action_log' => null];
+            return ['result' => ['error' => 'لا يوجد قسم لإضافة المنتج فيه حالياً. أنشئ تصنيفاً أولاً ثم أضف المنتج.'], 'action_log' => null];
         }
 
         $mainImage = $this->sanitizeTenantUploadPath($tenant, $args['main_image_path'] ?? null);
@@ -2179,34 +2353,64 @@ class QolGazarToolExecutor
             }
         }
 
-        $colors = [];
+        // Normalize colors to plain Arabic strings & extract color-image mappings (Bug 1 & 6)
+        $colorNames = [];
+        $colorImages = [];
         if (!empty($args['colors']) && is_array($args['colors'])) {
             foreach ($args['colors'] as $c) {
-                if (!is_array($c) || empty($c['name'])) {
-                    continue;
-                }
-                $cItem = ['name' => trim((string) $c['name'])];
-                if (!empty($c['hex'])) {
-                    $cItem['hex'] = trim((string) $c['hex']);
-                }
-                if (!empty($c['image'])) {
-                    $safeImg = $this->sanitizeTenantUploadPath($tenant, (string) $c['image']);
-                    if ($safeImg) {
-                        $cItem['image'] = $safeImg;
+                if (is_string($c)) {
+                    $cname = trim($c);
+                    if ($cname !== '' && !in_array($cname, $colorNames, true)) {
+                        $colorNames[] = $cname;
+                    }
+                } elseif (is_array($c) && !empty($c['name'])) {
+                    $cname = trim((string) $c['name']);
+                    if ($cname !== '' && !in_array($cname, $colorNames, true)) {
+                        $colorNames[] = $cname;
+                    }
+                    if (!empty($c['image']) || !empty($c['image_path'])) {
+                        $safeImg = $this->sanitizeTenantUploadPath($tenant, (string) ($c['image'] ?? $c['image_path']));
+                        if ($safeImg) {
+                            $colorImages[] = ['color' => $cname, 'image_path' => $safeImg];
+                        }
                     }
                 }
-                $colors[] = $cItem;
+            }
+        }
+        if (!empty($args['color_images']) && is_array($args['color_images'])) {
+            foreach ($args['color_images'] as $ci) {
+                if (!is_array($ci) || empty($ci['image_path'])) {
+                    continue;
+                }
+                $safeImg = $this->sanitizeTenantUploadPath($tenant, (string) $ci['image_path']);
+                if ($safeImg) {
+                    $colorName = trim((string) ($ci['color'] ?? $ci['name'] ?? ''));
+                    $colorImages[] = ['color' => $colorName ?: null, 'image_path' => $safeImg];
+                    if ($colorName !== '' && !in_array($colorName, $colorNames, true)) {
+                        $colorNames[] = $colorName;
+                    }
+                }
             }
         }
 
-        $sizes = array_values(array_filter(array_map('strval', is_array($args['sizes'] ?? null) ? $args['sizes'] : [])));
+        // Fallback main image from first color image or gallery image so product never ends up imageless
+        if (!$mainImage && !empty($colorImages)) {
+            $mainImage = $colorImages[0]['image_path'];
+        } elseif (!$mainImage && !empty($gallery)) {
+            $mainImage = array_shift($gallery);
+        }
+
+        $sizes = array_values(array_filter(array_map(fn ($s) => trim((string) $s), is_array($args['sizes'] ?? null) ? $args['sizes'] : [])));
         $customVariants = is_array($args['custom_variants'] ?? null) ? $args['custom_variants'] : [];
         $variantsStock = is_array($args['variants_stock'] ?? null) ? $this->normalizeVariantsStockInput($args['variants_stock'], $price) : [];
-        $priceTiers = is_array($args['price_tiers'] ?? null) ? $this->normalizePriceTiersInput($args['price_tiers']) : [];
+        $priceTiers = is_array($args['price_tiers'] ?? null) ? $this->normalizePriceTiersInput($args['price_tiers'], $price) : [];
         $description = $this->formatDescriptionLines($args['description'] ?? null);
         $shippingType = ($args['shipping_type'] ?? 'governorate') === 'free' ? 'free' : 'governorate';
-        $stock = isset($args['stock']) ? max(0, (int) $args['stock']) : 100;
+        $stock = !empty($variantsStock)
+            ? array_reduce($variantsStock, fn (int $sum, array $v) => $sum + (int) ($v['qty'] ?? 0), 0)
+            : (isset($args['stock']) ? max(0, (int) $args['stock']) : 100);
 
+        $catLabel = $cat->name_ar ?: $cat->name;
         $payload = [
             'category_id' => $cat->id,
             'name' => $name,
@@ -2219,16 +2423,28 @@ class QolGazarToolExecutor
             'shipping_type' => $shippingType,
             'main_image_path' => $mainImage,
             'gallery_paths' => $gallery,
+            'color_images' => $colorImages,
             'sizes' => $sizes ?: null,
-            'colors' => $colors ?: null,
+            'colors' => $colorNames ?: null,
             'custom_variants' => $customVariants ?: null,
             'variants_stock' => $variantsStock ?: null,
             'price_tiers' => $priceTiers ?: null,
         ];
 
+        $previewPaths = array_values(array_unique(array_filter(array_merge(
+            $mainImage ? [$mainImage] : [],
+            $gallery,
+            array_column($colorImages, 'image_path')
+        ))));
+        $afterPreview = array_merge($payload, [
+            'category_name' => $catLabel,
+            'currency_symbol' => $curr['symbol'],
+            'preview_images' => array_map(fn ($p) => Product::resolveImageUrl($p), $previewPaths),
+        ]);
+
         $warnings = $this->collectPriceTierWarnings($price, $priceTiers, $curr['symbol']);
-        $summary = "إضافة منتج جديد: «{$name}» بسعر {$price} {$curr['symbol']} في قسم «" . ($cat->name_ar ?: $cat->name) . '»';
-        $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'create_product', 'Product', null, $summary, $payload, null, $payload, '/admin/products');
+        $summary = ($duplicate ? '⚠️ تكرار مؤكد — ' : '') . "إضافة منتج جديد: «{$name}» بسعر {$price} {$curr['symbol']} (مخزون: {$stock}) في تصنيف «{$catLabel}»";
+        $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'create_product', 'Product', null, $summary, $payload, null, $afterPreview, '/admin/products');
 
         return [
             'result' => [
@@ -2244,17 +2460,33 @@ class QolGazarToolExecutor
     private function applyCreateProduct(Tenant $tenant, array $payload): array
     {
         $gallery = $payload['gallery_paths'] ?? [];
-        unset($payload['gallery_paths']);
+        $colorImages = $payload['color_images'] ?? [];
+        unset($payload['gallery_paths'], $payload['color_images']);
 
         $product = Product::withoutGlobalScopes()->create(array_merge($payload, [
             'tenant_id' => $tenant->id,
         ]));
 
+        $savedPaths = [];
+        foreach ($colorImages as $ci) {
+            if (is_array($ci) && !empty($ci['image_path'])) {
+                $path = (string) $ci['image_path'];
+                ProductImage::create([
+                    'product_id' => $product->id,
+                    'image_path' => $path,
+                    'variant_label' => !empty($ci['color']) ? mb_substr((string) $ci['color'], 0, 120) : null,
+                ]);
+                $savedPaths[] = $path;
+            }
+        }
         foreach ($gallery as $gp) {
-            ProductImage::create([
-                'product_id' => $product->id,
-                'image_path' => $gp,
-            ]);
+            if (!in_array($gp, $savedPaths, true)) {
+                ProductImage::create([
+                    'product_id' => $product->id,
+                    'image_path' => $gp,
+                ]);
+                $savedPaths[] = $gp;
+            }
         }
 
         return [
@@ -2271,8 +2503,36 @@ class QolGazarToolExecutor
             $tenant,
             isset($args['product_id']) ? (int) $args['product_id'] : null,
             $args['product_name'] ?? null,
-            5
+            10
         );
+
+        if (count($matches) > 1 && empty($args['product_id'])) {
+            $filtered = $matches;
+            if (isset($args['current_price']) && (int) $args['current_price'] > 0) {
+                $cp = (int) $args['current_price'];
+                $byPrice = array_values(array_filter($filtered, fn (Product $p) => (int) round((float) $p->price) === $cp));
+                if (!empty($byPrice)) {
+                    $filtered = $byPrice;
+                }
+            }
+            if (isset($args['current_stock'])) {
+                $cs = (int) $args['current_stock'];
+                $byStock = array_values(array_filter($filtered, fn (Product $p) => (int) $p->stock === $cs));
+                if (!empty($byStock)) {
+                    $filtered = $byStock;
+                }
+            }
+            if (!empty($args['filter_category_name'])) {
+                $fCat = $this->findMatchingCategory($tenant, null, (string) $args['filter_category_name']);
+                if ($fCat) {
+                    $byCat = array_values(array_filter($filtered, fn (Product $p) => (int) $p->category_id === $fCat->id));
+                    if (!empty($byCat)) {
+                        $filtered = $byCat;
+                    }
+                }
+            }
+            $matches = $filtered;
+        }
 
         if (empty($matches)) {
             return ['result' => ['error' => 'لم يتم العثور على المنتج داخل متجرك.'], 'action_log' => null];
@@ -2280,8 +2540,14 @@ class QolGazarToolExecutor
         if (empty($args['product_id']) && count($matches) > 1) {
             return [
                 'result' => [
-                    'error' => 'تم العثور على أكثر من منتج مطابق؛ اسأل التاجر أي منتج يقصده بالظبط.',
-                    'candidates' => array_map(fn (Product $p) => $this->formatProductForSearch($p, $curr), $matches),
+                    'error' => 'تم العثور على أكثر من منتج مطابق؛ اعرض للمستخدم المنتجات دي بالاسم والسعر والمخزون والقسم فقط واسأله أي واحد يقصده (ممنوع طلب ID من المستخدم أبداً).',
+                    'candidates' => array_map(fn (Product $p) => [
+                        'product_id' => $p->id,
+                        'name' => $p->name,
+                        'price' => (int) round((float) $p->price),
+                        'stock' => (int) $p->stock,
+                        'category_name' => $p->category?->name_ar ?: $p->category?->name,
+                    ], $matches),
                 ],
                 'action_log' => null,
             ];
@@ -2353,40 +2619,35 @@ class QolGazarToolExecutor
             }
         }
 
-        // Colors merge/replace
-        $currentColors = is_array($product->colors) ? $product->colors : [];
-        $sanitizeColor = function ($c) use ($tenant): ?array {
-            if (!is_array($c) || empty($c['name'])) {
-                return null;
+        // Colors merge/replace (normalized to plain Arabic strings)
+        $currentColors = Product::extractColorNames($product->colors);
+        $extractColorStr = function ($c): ?string {
+            if (is_string($c)) {
+                $t = trim($c);
+                return $t !== '' ? $t : null;
             }
-            $item = ['name' => trim((string) $c['name'])];
-            if (!empty($c['hex'])) {
-                $item['hex'] = trim((string) $c['hex']);
+            if (is_array($c) && !empty($c['name'])) {
+                $t = trim((string) $c['name']);
+                return $t !== '' ? $t : null;
             }
-            if (!empty($c['image'])) {
-                $safe = $this->sanitizeTenantUploadPath($tenant, (string) $c['image']);
-                if ($safe) {
-                    $item['image'] = $safe;
-                }
-            }
-            return $item;
+            return null;
         };
 
         if (isset($args['colors']) && is_array($args['colors'])) {
-            $updates['colors'] = array_values(array_filter(array_map($sanitizeColor, $args['colors'])));
+            $updates['colors'] = array_values(array_unique(array_filter(array_map($extractColorStr, $args['colors']))));
         } else {
             $nextColors = $currentColors;
             if (!empty($args['add_colors']) && is_array($args['add_colors'])) {
                 foreach ($args['add_colors'] as $nc) {
-                    $sc = $sanitizeColor($nc);
-                    if ($sc) {
+                    $sc = $extractColorStr($nc);
+                    if ($sc && !in_array($sc, $nextColors, true)) {
                         $nextColors[] = $sc;
                     }
                 }
             }
             if (!empty($args['remove_colors']) && is_array($args['remove_colors'])) {
                 $rem = array_map('strval', $args['remove_colors']);
-                $nextColors = array_values(array_filter($nextColors, fn ($c) => !in_array((string) ($c['name'] ?? ''), $rem, true)));
+                $nextColors = array_values(array_filter($nextColors, fn ($c) => !in_array((string) $c, $rem, true)));
             }
             if ($nextColors !== $currentColors) {
                 $updates['colors'] = $nextColors;
@@ -2399,9 +2660,10 @@ class QolGazarToolExecutor
         $effectivePrice = $updates['price'] ?? (int) round((float) $product->price);
         if (isset($args['variants_stock']) && is_array($args['variants_stock'])) {
             $updates['variants_stock'] = $this->normalizeVariantsStockInput($args['variants_stock'], $effectivePrice);
+            $updates['stock'] = array_reduce($updates['variants_stock'], fn (int $sum, array $v) => $sum + (int) ($v['qty'] ?? 0), 0);
         }
         if (isset($args['price_tiers']) && is_array($args['price_tiers'])) {
-            $updates['price_tiers'] = $this->normalizePriceTiersInput($args['price_tiers']);
+            $updates['price_tiers'] = $this->normalizePriceTiersInput($args['price_tiers'], $effectivePrice);
         }
 
         $gallery = [];
@@ -2631,8 +2893,36 @@ class QolGazarToolExecutor
             $tenant,
             isset($args['product_id']) ? (int) $args['product_id'] : null,
             $args['product_name'] ?? null,
-            5
+            10
         );
+
+        if (count($matches) > 1 && empty($args['product_id'])) {
+            $filtered = $matches;
+            if (isset($args['current_price']) && (int) $args['current_price'] > 0) {
+                $cp = (int) $args['current_price'];
+                $byPrice = array_values(array_filter($filtered, fn (Product $p) => (int) round((float) $p->price) === $cp));
+                if (!empty($byPrice)) {
+                    $filtered = $byPrice;
+                }
+            }
+            if (isset($args['current_stock'])) {
+                $cs = (int) $args['current_stock'];
+                $byStock = array_values(array_filter($filtered, fn (Product $p) => (int) $p->stock === $cs));
+                if (!empty($byStock)) {
+                    $filtered = $byStock;
+                }
+            }
+            if (!empty($args['filter_category_name'])) {
+                $fCat = $this->findMatchingCategory($tenant, null, (string) $args['filter_category_name']);
+                if ($fCat) {
+                    $byCat = array_values(array_filter($filtered, fn (Product $p) => (int) $p->category_id === $fCat->id));
+                    if (!empty($byCat)) {
+                        $filtered = $byCat;
+                    }
+                }
+            }
+            $matches = $filtered;
+        }
 
         if (empty($matches)) {
             return ['result' => ['error' => 'لم يتم العثور على المنتج داخل متجرك.'], 'action_log' => null];
@@ -2640,8 +2930,14 @@ class QolGazarToolExecutor
         if (empty($args['product_id']) && count($matches) > 1) {
             return [
                 'result' => [
-                    'error' => 'أكثر من منتج مطابق؛ اسأل التاجر أي منتج يريد حذفه.',
-                    'candidates' => array_map(fn (Product $p) => $this->formatProductForSearch($p, $curr), $matches),
+                    'error' => 'تم العثور على أكثر من منتج مطابق؛ اعرض للمستخدم المنتجات دي بالاسم والسعر والمخزون والقسم فقط واسأله أي واحد يريد حذفه (ممنوع طلب ID من المستخدم أبداً).',
+                    'candidates' => array_map(fn (Product $p) => [
+                        'product_id' => $p->id,
+                        'name' => $p->name,
+                        'price' => (int) round((float) $p->price),
+                        'stock' => (int) $p->stock,
+                        'category_name' => $p->category?->name_ar ?: $p->category?->name,
+                    ], $matches),
                 ],
                 'action_log' => null,
             ];
@@ -2675,6 +2971,23 @@ class QolGazarToolExecutor
             return ['result' => ['error' => 'اسم القسم الرئيسي مطلوب.'], 'action_log' => null];
         }
 
+        // Duplicate main category guard (Bug 5)
+        $stored = Setting::get('main_categories', null, $tenant->id);
+        $list = $stored ? (json_decode($stored, true) ?: ['ملابس']) : ['ملابس'];
+        $normTarget = $this->stripArabicDefiniteArticle($this->normalizeArabicText($name));
+        foreach ($list as $existingName) {
+            if ($this->stripArabicDefiniteArticle($this->normalizeArabicText((string) $existingName)) === $normTarget) {
+                return [
+                    'result' => [
+                        'duplicate_detected' => true,
+                        'existing_name' => $existingName,
+                        'message' => "تنبيه: القسم الرئيسي «{$existingName}» موجود بالفعل في متجرك. لا يمكن تكرار نفس القسم الرئيسي؛ اختر اسماً مختلفاً أو عدّل القسم الموجود أو ألغِ العملية.",
+                    ],
+                    'action_log' => null,
+                ];
+            }
+        }
+
         $summary = "إضافة قسم رئيسي جديد: «{$name}»";
         $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'create_main_category', 'MainCategory', null, $summary, ['name' => $name], null, ['name' => $name], '/admin/categories');
 
@@ -2701,8 +3014,27 @@ class QolGazarToolExecutor
             return ['result' => ['error' => 'الاسم القديم والجديد للقسم الرئيسي مطلوبان.'], 'action_log' => null];
         }
 
-        $summary = "تعديل اسم القسم الرئيسي من «{$oldName}» إلى «{$newName}»";
-        $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'update_main_category', 'MainCategory', null, $summary, ['old_name' => $oldName, 'new_name' => $newName], ['name' => $oldName], ['name' => $newName], '/admin/categories');
+        $stored = Setting::get('main_categories', null, $tenant->id);
+        $list = $stored ? (json_decode($stored, true) ?: ['ملابس']) : ['ملابس'];
+        $normOld = $this->stripArabicDefiniteArticle($this->normalizeArabicText($oldName));
+        $actualOld = null;
+        foreach ($list as $item) {
+            if ($this->stripArabicDefiniteArticle($this->normalizeArabicText((string) $item)) === $normOld) {
+                $actualOld = (string) $item;
+                break;
+            }
+        }
+        if ($actualOld === null) {
+            return [
+                'result' => [
+                    'error' => "لم يتم العثور على القسم الرئيسي «{$oldName}». الأقسام الرئيسية الموجودة: " . implode('، ', $list),
+                ],
+                'action_log' => null,
+            ];
+        }
+
+        $summary = "تعديل اسم القسم الرئيسي من «{$actualOld}» إلى «{$newName}»";
+        $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'update_main_category', 'MainCategory', null, $summary, ['old_name' => $actualOld, 'new_name' => $newName], ['name' => $actualOld], ['name' => $newName], '/admin/categories');
 
         return ['result' => ['pending_confirmation' => true, 'action_id' => $log->id, 'summary' => $summary], 'action_log' => $log];
     }
@@ -2729,17 +3061,36 @@ class QolGazarToolExecutor
             return ['result' => ['error' => 'اسم القسم الرئيسي مطلوب.'], 'action_log' => null];
         }
 
+        $stored = Setting::get('main_categories', null, $tenant->id);
+        $list = $stored ? (json_decode($stored, true) ?: ['ملابس']) : ['ملابس'];
+        $normTarget = $this->stripArabicDefiniteArticle($this->normalizeArabicText($name));
+        $actualName = null;
+        foreach ($list as $item) {
+            if ($this->stripArabicDefiniteArticle($this->normalizeArabicText((string) $item)) === $normTarget) {
+                $actualName = (string) $item;
+                break;
+            }
+        }
+        if ($actualName === null) {
+            return [
+                'result' => [
+                    'error' => "لم يتم العثور على القسم الرئيسي «{$name}». الأقسام الرئيسية الموجودة: " . implode('، ', $list),
+                ],
+                'action_log' => null,
+            ];
+        }
+
         $subCats = Category::withoutGlobalScopes()
             ->where('tenant_id', $tenant->id)
-            ->where('main_category', $name)
+            ->where('main_category', $actualName)
             ->withCount('products')
             ->get();
 
         $subCount = $subCats->count();
         $productsCount = (int) $subCats->sum('products_count');
-        $summary = "حذف القسم الرئيسي «{$name}» (سيتم حذف {$subCount} قسم فرعي و{$productsCount} منتج)";
+        $summary = "حذف القسم الرئيسي «{$actualName}» (سيتم حذف {$subCount} قسم فرعي و{$productsCount} منتج)";
 
-        $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'delete_main_category', 'MainCategory', null, $summary, ['name' => $name], ['name' => $name, 'subcategories_count' => $subCount, 'products_count' => $productsCount], null, '/admin/categories');
+        $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'delete_main_category', 'MainCategory', null, $summary, ['name' => $actualName], ['name' => $actualName, 'subcategories_count' => $subCount, 'products_count' => $productsCount], null, '/admin/categories');
 
         return [
             'result' => [
@@ -2779,6 +3130,35 @@ class QolGazarToolExecutor
             return ['result' => ['error' => 'اسم القسم مطلوب.'], 'action_log' => null];
         }
 
+        // Duplicate subcategory detection (Bug 5)
+        $normTarget = $this->stripArabicDefiniteArticle($this->normalizeArabicText($name));
+        $duplicate = Category::withoutGlobalScopes()
+            ->where('tenant_id', $tenant->id)
+            ->get()
+            ->first(function (Category $c) use ($normTarget): bool {
+                foreach ([$c->name_ar, $c->name] as $cand) {
+                    if ($cand && $this->stripArabicDefiniteArticle($this->normalizeArabicText((string) $cand)) === $normTarget) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+
+        if ($duplicate && empty($args['allow_duplicate'])) {
+            $dupName = $duplicate->name_ar ?: $duplicate->name;
+            return [
+                'result' => [
+                    'duplicate_detected' => true,
+                    'existing_category' => [
+                        'name' => $dupName,
+                        'main_category' => $duplicate->main_category,
+                    ],
+                    'message' => "تنبيه: يوجد تصنيف فرعي بنفس الاسم بالفعل («{$dupName}» تحت «{$duplicate->main_category}»). اسأل التاجر يختار واحدة من التلاتة: (1) إلغاء، (2) تعديل التصنيف الموجود، (3) إنشاء نسخة مكررة بقرار صريح منه (وعندها فقط أعد الاستدعاء مع allow_duplicate=true).",
+                ],
+                'action_log' => null,
+            ];
+        }
+
         $imagePath = $this->sanitizeTenantUploadPath($tenant, $args['image_path'] ?? null);
         if (!$imagePath && !empty($args['use_store_logo'])) {
             $logo = Setting::get('logo', null, $tenant->id);
@@ -2795,7 +3175,7 @@ class QolGazarToolExecutor
             'image_path' => $imagePath,
         ];
 
-        $summary = "إنشاء قسم جديد: «{$name}» ضمن «{$payload['main_category']}»";
+        $summary = ($duplicate ? '⚠️ تكرار مؤكد — ' : '') . "إنشاء تصنيف فرعي جديد: «{$name}» ضمن «{$payload['main_category']}»";
         $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'create_category', 'Category', null, $summary, $payload, null, $payload, '/admin/categories');
 
         return ['result' => ['pending_confirmation' => true, 'action_id' => $log->id, 'summary' => $summary], 'action_log' => $log];
@@ -3313,10 +3693,34 @@ class QolGazarToolExecutor
             return ['result' => ['error' => 'لا توجد إعدادات صالحة للتعديل.'], 'action_log' => null];
         }
 
-        $summary = 'تحديث إعدادات المتجر';
+        $summaryParts = [];
         if (isset($updates['store_name'])) {
-            $summary .= " (الاسم: «{$updates['store_name']}»)";
+            $summaryParts[] = "الاسم إلى «{$updates['store_name']}»";
         }
+        if (array_key_exists('logo', $updates)) {
+            $summaryParts[] = $updates['logo'] === '' ? 'حذف لوجو المتجر' : 'تغيير لوجو المتجر';
+        }
+        if (isset($updates['phone'])) {
+            $summaryParts[] = 'رقم الهاتف';
+        }
+        if (isset($updates['whatsapp'])) {
+            $summaryParts[] = 'رقم الواتساب';
+        }
+        if (isset($updates['facebook_pixel_id'])) {
+            $summaryParts[] = 'بيكسل فيسبوك';
+        }
+        if (isset($updates['tiktok_pixel_id'])) {
+            $summaryParts[] = 'بيكسل تيك توك';
+        }
+        if (isset($updates['snapchat_pixel_id'])) {
+            $summaryParts[] = 'بيكسل سناب شات';
+        }
+        if (isset($updates['google_analytics_id'])) {
+            $summaryParts[] = 'تحليلات جوجل';
+        }
+        $summary = !empty($summaryParts)
+            ? 'تحديث إعدادات المتجر: ' . implode('، ', $summaryParts)
+            : 'تحديث إعدادات المتجر';
         $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'update_store_settings', 'Setting', null, $summary, ['updates' => $updates], null, $updates, '/admin/settings');
 
         return ['result' => ['pending_confirmation' => true, 'action_id' => $log->id, 'summary' => $summary], 'action_log' => $log];
@@ -3336,6 +3740,91 @@ class QolGazarToolExecutor
         }
 
         return ['after_data' => $updates, 'target_url' => '/admin/settings'];
+    }
+
+    // Store Cover / Main Hero Banner (separate from Logo - Bug 4)
+    private function stageUpdateStoreCover(Tenant $tenant, User $user, int $conversationId, ?int $messageId, array $args): array
+    {
+        $imagePath = $this->sanitizeTenantUploadPath($tenant, $args['image_path'] ?? null);
+        if (!$imagePath) {
+            return ['result' => ['error' => 'يرجى إرفاق صورة الكفر/البانر في الشات أولاً.'], 'action_log' => null];
+        }
+
+        $firstBanner = Banner::withoutGlobalScopes()
+            ->where('tenant_id', $tenant->id)
+            ->orderBy('order')
+            ->orderBy('id')
+            ->first();
+
+        $payload = [
+            'banner_id' => $firstBanner?->id,
+            'image_path' => $imagePath,
+            'title' => isset($args['title']) && trim((string) $args['title']) !== '' ? trim((string) $args['title']) : ($firstBanner?->title ?: 'كفر المتجر الرئيسي'),
+            'link' => array_key_exists('link', $args) ? ($args['link'] ? trim((string) $args['link']) : null) : $firstBanner?->link,
+        ];
+
+        $summary = 'تحديث صورة الكفر/البانر الرئيسي للمتجر (بدون تغيير اللوجو)';
+        $before = $firstBanner ? ['title' => $firstBanner->title, 'image_path' => $firstBanner->image_path] : null;
+        $after = ['title' => $payload['title'], 'image_path' => $imagePath];
+        $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'update_store_cover', 'Banner', $firstBanner?->id, $summary, $payload, $before, $after, '/admin/banners');
+
+        return ['result' => ['pending_confirmation' => true, 'action_id' => $log->id, 'summary' => $summary], 'action_log' => $log];
+    }
+
+    private function applyUpdateStoreCover(Tenant $tenant, array $payload): array
+    {
+        $banner = null;
+        if (!empty($payload['banner_id'])) {
+            $banner = Banner::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->find((int) $payload['banner_id']);
+        }
+
+        if ($banner) {
+            $oldPath = $banner->image_path;
+            $banner->update([
+                'image_path' => $payload['image_path'],
+                'title' => $payload['title'] ?? $banner->title,
+                'link' => $payload['link'] ?? $banner->link,
+                'is_active' => true,
+            ]);
+            if ($oldPath && $oldPath !== $payload['image_path']) {
+                Banner::deleteStoredFileIfNotProtected($oldPath);
+            }
+        } else {
+            $banner = Banner::withoutGlobalScopes()->create([
+                'tenant_id' => $tenant->id,
+                'title' => $payload['title'] ?? 'كفر المتجر الرئيسي',
+                'image_path' => $payload['image_path'],
+                'link' => $payload['link'] ?? null,
+                'order' => 1,
+                'is_active' => true,
+            ]);
+        }
+
+        return ['entity_id' => $banner->id, 'after_data' => $banner->fresh()->toArray(), 'target_url' => '/admin/banners'];
+    }
+
+    // Delete Store Logo (explicit tool - Bug 8)
+    private function stageDeleteStoreLogo(Tenant $tenant, User $user, int $conversationId, ?int $messageId): array
+    {
+        $currentLogo = Setting::get('logo', '', $tenant->id) ?: $tenant->logo;
+        if (!$currentLogo) {
+            return ['result' => ['error' => 'لا يوجد لوجو مخصص حالياً للمتجر لحذفه.'], 'action_log' => null];
+        }
+
+        $summary = 'حذف لوجو المتجر الحالي والعودة للوضع الافتراضي';
+        $log = $this->recordLog($tenant, $user, $conversationId, $messageId, 'delete_store_logo', 'Setting', null, $summary, [], ['logo' => $currentLogo], ['logo' => ''], '/admin/settings');
+
+        return ['result' => ['pending_confirmation' => true, 'action_id' => $log->id, 'summary' => $summary], 'action_log' => $log];
+    }
+
+    private function applyDeleteStoreLogo(Tenant $tenant): array
+    {
+        $this->settingService->set('logo', '', 'general', $tenant->id);
+        $tenant->update(['logo' => null]);
+
+        return ['after_data' => ['logo' => ''], 'target_url' => '/admin/settings'];
     }
 
     // Conversion API Pixels

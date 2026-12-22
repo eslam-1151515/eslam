@@ -17,6 +17,7 @@ use RuntimeException;
 
 class QolGazarService
 {
+    public const VERSION = 'v1.1.0';
     private const MAX_TOOL_ROUNDS = 5;
     private const HISTORY_CONTEXT_LIMIT = 16;
 
@@ -62,6 +63,7 @@ class QolGazarService
         }
 
         return [
+            'version' => self::VERSION,
             'conversation' => $conversation ? $this->formatConversation($conversation) : null,
             'messages' => $messages,
             'pending_actions' => $pendingActions,
@@ -83,6 +85,7 @@ class QolGazarService
             ->update(['status' => 'closed']);
 
         return [
+            'version' => self::VERSION,
             'conversation' => null,
             'messages' => [],
             'pending_actions' => [],
@@ -167,6 +170,20 @@ class QolGazarService
             ];
         }
 
+        // Auto-cancel any stale pending confirmation cards from earlier messages (Bug 3: context pollution fix)
+        $supersededActionIds = AiActionLog::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('tenant_id', $tenant->id)
+            ->where('status', 'pending_confirmation')
+            ->pluck('id')
+            ->all();
+
+        if (!empty($supersededActionIds)) {
+            AiActionLog::query()
+                ->whereIn('id', $supersededActionIds)
+                ->update(['status' => 'cancelled']);
+        }
+
         // Save user message first
         $userMessage = AiMessage::create([
             'conversation_id' => $conversation->id,
@@ -175,6 +192,14 @@ class QolGazarService
             'content' => $cleanMessage,
             'attachments' => !empty($attachments) ? $attachments : null,
         ]);
+
+        // Fetch the previous user message for short confirmation intent context (e.g. "أيوه", "أكّد")
+        $prevUserMessage = (string) (AiMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('role', 'user')
+            ->where('id', '<', $userMessage->id)
+            ->latest('id')
+            ->value('content') ?? '');
 
         if (empty($conversation->title)) {
             $conversation->title = Str::limit($cleanMessage, 80);
@@ -226,12 +251,12 @@ class QolGazarService
                 if (
                     !$retriedHallucination
                     && empty($createdActionLogs)
-                    && empty($executedToolCalls)
                     && (
                         $this->looksLikeHallucinatedAction($candidateText)
                         || $this->looksLikeHallucinatedProductList($candidateText)
                         || $this->looksLikeStuckMissingFieldLoop($candidateText)
                         || $this->looksLikeFalseNoAccessClaim($candidateText)
+                        || $this->looksLikeSilentDismissal($candidateText, $cleanMessage)
                     )
                 ) {
                     $retriedHallucination = true;
@@ -242,7 +267,7 @@ class QolGazarService
                     $contents[] = [
                         'role' => 'user',
                         'parts' => [[
-                            'text' => 'تعليمات داخلية صامتة (ممنوع تماماً الاعتذار عنها أو الإشارة إليها أو ذكر كلمة "أداة" أو "استدعاء" للتاجر): نفّذ المطلوب الآن فوراً باستدعاء الوظيفة المناسبة (مثل search_products بدون query لعرض كل منتجات المتجر، أو update_product / create_product / create_landing_page مباشرة) دون اختراع بيانات ودون سؤال تأكيد كلامي مسبق.',
+                            'text' => 'تعليمات داخلية صامتة (ممنوع تماماً الاعتذار عنها أو الإشارة إليها أو ذكر كلمة "أداة" أو "استدعاء" للتاجر): نفّذ طلب التاجر الأخير الآن فوراً باستدعاء الوظيفة المناسبة مباشرة (مثل update_product / delete_product / delete_coupon / update_main_category / delete_main_category / delete_store_logo / update_store_cover / create_product) دون تجاهل ودون اختراع بيانات ودون سؤال تأكيد كلامي مسبق ودون طلب ID من التاجر.',
                         ]],
                     ];
                     continue;
@@ -263,6 +288,20 @@ class QolGazarService
             foreach ($functionCalls as $call) {
                 $toolName = (string) ($call['name'] ?? '');
                 $toolArgs = is_array($call['args'] ?? null) ? $call['args'] : [];
+
+                // Intent-Action Guard (Bugs 3, 4, 7): block mismatched stale/dangerous tool calls
+                $guardError = $this->validateToolIntent($toolName, $toolArgs, $cleanMessage, $prevUserMessage);
+                if ($guardError !== null) {
+                    $functionResponseParts[] = [
+                        'functionResponse' => [
+                            'name' => $toolName,
+                            'response' => [
+                                'result' => ['error' => $guardError],
+                            ],
+                        ],
+                    ];
+                    continue;
+                }
 
                 $exec = $this->toolExecutor->executeTool(
                     tenant: $tenant,
@@ -389,6 +428,7 @@ class QolGazarService
         $conversation->refresh();
 
         return [
+            'version' => self::VERSION,
             'limit_reached' => false,
             'conversation_id' => $conversation->id,
             'conversation' => $this->formatConversation($conversation),
@@ -398,6 +438,7 @@ class QolGazarService
                 ->map(fn (AiActionLog $log) => $this->formatActionLog($log->fresh()))
                 ->values()
                 ->all(),
+            'superseded_action_ids' => $supersededActionIds,
             'limits' => $this->getLimits($tenant, $conversation),
         ];
     }
@@ -735,20 +776,37 @@ class QolGazarService
                 $actionStatuses = $msg->actionLogs->map(function (AiActionLog $log): string {
                     $label = match ($log->status) {
                         'executed' => 'تم التأكيد والتنفيذ بنجاح ✅',
-                        'cancelled' => 'تم الإلغاء من التاجر ❌',
+                        'cancelled' => 'ملغي ومنتهي الصلاحية — ممنوع إعادة تنفيذه أو إحياءه ❌',
                         'failed' => 'فشل التنفيذ: ' . ($log->error_message ?: 'خطأ'),
                         default => 'معلّق بانتظار ضغط زر التأكيد ⏳',
                     };
-                    return "#{$log->id} ({$log->summary}) => {$label}";
+                    return "({$log->summary}) => {$label}";
                 })->all();
-                $text .= "\n[حالة أزرار الإجراءات على هذه الرسالة: " . implode(' | ', $actionStatuses) . ']';
+                $text .= "\n[حالة الإجراء السابق: " . implode(' | ', $actionStatuses) . ']';
             }
 
             $parts[] = ['text' => $text];
+            $role = $msg->role === 'assistant' ? 'model' : 'user';
 
-            $contents[] = [
-                'role' => $msg->role === 'assistant' ? 'model' : 'user',
-                'parts' => $parts,
+            // Merge consecutive turns of the same role for clean Vertex AI alternation
+            $lastIdx = count($contents) - 1;
+            if ($lastIdx >= 0 && $contents[$lastIdx]['role'] === $role) {
+                foreach ($parts as $p) {
+                    $contents[$lastIdx]['parts'][] = $p;
+                }
+            } else {
+                $contents[] = [
+                    'role' => $role,
+                    'parts' => $parts,
+                ];
+            }
+        }
+
+        // Remind model to strictly serve the latest user message only (prevents reviving old cancelled actions)
+        $totalTurns = count($contents);
+        if ($totalTurns >= 3 && $contents[$totalTurns - 1]['role'] === 'user') {
+            $contents[$totalTurns - 1]['parts'][] = [
+                'text' => '[تنبيه داخلي: نفّذ طلب التاجر في هذه الرسالة الأخيرة فقط، ولا تُعد إنشاء أو اقتراح أي عملية سابقة ملغاة أو مختلفة عن هذا الطلب.]',
             ];
         }
 
@@ -901,6 +959,61 @@ class QolGazarService
     }
 
     /**
+     * Guard against mismatched or stale tool calls before staging actions (Bugs 3, 4, 7).
+     *
+     * @param  array<string, mixed>  $toolArgs
+     */
+    private function validateToolIntent(string $toolName, array $toolArgs, string $currentMessage, string $prevMessage = ''): ?string
+    {
+        $isShortConfirm = mb_strlen(trim($currentMessage)) <= 25
+            && preg_match('/^(?:أيوه|ايوه|أيوة|نعم|أك[ّ]?د|اكد|تمام|موافق|نف[ّ]?ذ|yes|ok|confirm)/iu', trim($currentMessage));
+        $effectiveText = $isShortConfirm ? ($prevMessage . ' ' . $currentMessage) : $currentMessage;
+
+        // 1. Delete Guard: never call a delete/remove tool unless the merchant explicitly asked to delete/remove
+        $isDeleteTool = str_starts_with($toolName, 'delete_')
+            || ($toolName === 'update_store_settings' && !empty($toolArgs['remove_logo']));
+        if ($isDeleteTool) {
+            if (!preg_match('/(?:حذف|احذف|امسح|مسح|شيل|ازال|إزال|الغ|إلغاء|delete|remove)/iu', $effectiveText)) {
+                return 'خطأ داخلي: التاجر لم يطلب الحذف في رسالته الحالية! ممنوع تماماً استدعاء أي أداة حذف أو إعادة إحياء بطاقة حذف قديمة. نفّذ طلب التاجر الحالي فقط.';
+            }
+        }
+
+        // 2. Cover vs Logo Guard: never apply a cover/banner image as store logo
+        $mentionsCover = (bool) preg_match('/(?:كفر|غلاف|بانر|cover|banner)/iu', $effectiveText);
+        $mentionsLogo = (bool) preg_match('/(?:لوجو|شعار|logo)/iu', $effectiveText);
+        if ($toolName === 'update_store_settings' && !empty($toolArgs['logo_path']) && $mentionsCover && !$mentionsLogo) {
+            return 'خطأ داخلي: التاجر طلب تغيير الكفر/الغلاف/البانر وليس اللوجو! استخدم أداة update_store_cover بدلاً من update_store_settings(logo_path).';
+        }
+
+        // 3. Cross-entity Image Leak Guard: never leak a logo/cover image into create_product
+        if ($toolName === 'create_product' && !empty($toolArgs['main_image_path'])) {
+            $explicitLogoOnly = (bool) preg_match('/(?:للوجو|لوجو\s+المتجر|للشعار|الصورة\s+دي\s+للوجو|الصورة\s+.*?\s+للوجو|مش\s+للمنتج)/iu', $effectiveText);
+            if ($explicitLogoOnly && !preg_match('/صورة\s+المنتج/iu', $effectiveText)) {
+                return 'خطأ داخلي: هذه الصورة مخصصة للوجو المتجر وليست للمنتج! أعد استدعاء create_product بدون main_image_path.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Detect when the model silently dismisses an explicit action request without calling any write tool (Bug 8).
+     */
+    private function looksLikeSilentDismissal(string $text, string $userMessage): bool
+    {
+        if (trim($text) === '' || trim($userMessage) === '') {
+            return false;
+        }
+
+        $isActionRequest = (bool) preg_match('/(?:احذف|حذف|عد[ّ]?ل|غي[ّ]?ر|ضيف|أضف|اضف|اعمل|انشئ|أنشئ|امسح|ارفع|رج[ّ]?ع)/u', $userMessage);
+        if (!$isActionRequest) {
+            return false;
+        }
+
+        return (bool) preg_match('/(?:تحب\s+أساعدك\s+في\s+إيه\s+تاني|محتاج\s+مساعدة\s+في\s+حاجة\s+تانية|أساعدك\s+إزاي\s+تاني)/u', $text);
+    }
+
+    /**
      * Detect when the model claims to have staged/executed an action without actually calling any tool.
      */
     private function looksLikeHallucinatedAction(string $text): bool
@@ -909,9 +1022,11 @@ class QolGazarService
             return false;
         }
 
+        $plain = str_replace(['**', '__', '*', '_'], '', $text);
+
         return (bool) preg_match(
-            '/(?:✅\s*تم التأكيد والتنفيذ بنجاح|تم التأكيد والتنفيذ بنجاح\s*:|(?<!\[)\[(?:CONFIRM|CANCEL):\d+\]|جهزت(?:لك)?\s+(?:طلب|تعديل|حذف)|محتاج تأكيدك عشان|زرار(?:ين)?\s*[«"]?تأكيد|تم\s+(?:رفع|تعديل|تغيير|حذف|إزالة|إضافة|إنشاء|تحديث|ضبط|تفعيل|إيقاف|ربط)\s+(?:[«"\x{0600}-\x{06FF}].{0,60}?(?:بنجاح|للمتجر|في\s+قسم|بسعر|بمخزون|لـ)|اسم|لوجو|شعار|الصورة|البانر|القسم|التصنيف|المنتج|السعر|المخزون|الكوبون|البيكسل|الشحن)|أنا\s+ضفت\s+(?:المنتج|القسم|التصنيف|البانر|اللوجو|«|")|زودت\s+سعر|قللت\s+المخزون|هعدل\s+(?:كوبون|سعر|منتج|قسم|بانر))/u',
-            $text
+            '/(?:✅\s*تم التأكيد والتنفيذ بنجاح|تم التأكيد والتنفيذ بنجاح\s*:|(?<!\[)\[(?:CONFIRM|CANCEL):\d+\]|جهزت(?:لك)?\s+(?:طلب|تعديل|حذف)|جاهز\s+أ(?:غي[ّ]?ر|عد[ّ]?ل|حذف|ضيف)|محتاج\s+تأكيدك\s+(?:عشان|على|لإتمام)|زرار(?:ين)?\s*[«"]?تأكيد|تم\s+(?:رفع|تعديل|تغيير|حذف|إزالة|إضافة|إنشاء|تحديث|ضبط|تفعيل|إيقاف|ربط)\s+(?:[«"\x{0600}-\x{06FF}].{0,60}?(?:بنجاح|للمتجر|في\s+قسم|بسعر|بمخزون|لـ)|اسم|لوجو|شعار|الصورة|البانر|القسم|التصنيف|المنتج|السعر|المخزون|الكوبون|البيكسل|الشحن)|أنا\s+ضفت\s+(?:المنتج|القسم|التصنيف|البانر|اللوجو|«|")|زودت\s+سعر|قللت\s+المخزون|هعدل\s+(?:كوبون|سعر|منتج|قسم|بانر))/u',
+            $plain
         );
     }
 
@@ -966,6 +1081,13 @@ class QolGazarService
         $prepared = preg_replace('/^[ \t]*تم إلغاء التنفيذ\s*:.*$/mu', '', $prepared) ?? $prepared;
         $prepared = preg_replace('/^[^\n]*(?:ما\s*استدعتش\s*الأداة|لم\s*أستدعِ?\s*الأداة)[^\n]*$/mu', '', $prepared) ?? $prepared;
         $prepared = preg_replace('/\(?\s*ai-uploads\/[^\s\)\]]+\s*\)?/iu', '', $prepared) ?? $prepared;
+        $prepared = preg_replace('/\s*\(\s*ID\s*[:#]?\s*\d+\s*\)/iu', '', $prepared) ?? $prepared;
+        $prepared = preg_replace('/\bID\s*[:#]\s*\d+\b/iu', '', $prepared) ?? $prepared;
+        $prepared = preg_replace('/img_[a-f0-9]+\.[a-z0-9]+(?:\.[a-z0-9]+)*/iu', 'الصورة المرفقة', $prepared) ?? $prepared;
+        $prepared = preg_replace('/كود\s+المنتج\s+أو\s+(?:الـ\s*)?ID/iu', 'اسم المنتج وسعره', $prepared) ?? $prepared;
+        $prepared = preg_replace('/(?:أو\s+)?الـ\s*ID\s*(?:بتاعه|الخاص\s+به)?/iu', '', $prepared) ?? $prepared;
+        $prepared = preg_replace('/مسار\s+الصورة/iu', 'الصورة المرفقة', $prepared) ?? $prepared;
+        $prepared = preg_replace('/حدث\s+خطأ\s+أثناء\s+تنفيذ\s+العملية/u', 'تعذر إكمال العملية حالياً، يرجى المحاولة بصياغة واضحة', $prepared) ?? $prepared;
         $prepared = preg_replace('/[:：]\s*(?=\[\[NAV:)/u', ' ', $prepared) ?? $prepared;
 
         $internalReplacements = [
@@ -1054,13 +1176,53 @@ class QolGazarService
             'summary' => $log->summary,
             'status' => $log->status,
             'requires_confirmation' => (bool) $log->requires_confirmation,
-            'before_data' => $log->before_data,
-            'after_data' => $log->after_data,
+            'before_data' => $this->sanitizeActionDataForClient($log->before_data),
+            'after_data' => $this->sanitizeActionDataForClient($log->after_data),
             'preview_image_url' => $this->resolveActionPreviewImage($log),
+            'preview_images' => $this->resolveActionPreviewImages($log),
             'target_url' => $log->target_url,
             'error_message' => $log->error_message,
             'confirmed_at' => $log->confirmed_at?->toIso8601String(),
         ];
+    }
+
+    private function resolveActionPreviewImages(AiActionLog $log): array
+    {
+        $urls = [];
+        $after = is_array($log->after_data) ? $log->after_data : [];
+        if (!empty($after['preview_images']) && is_array($after['preview_images'])) {
+            foreach ($after['preview_images'] as $u) {
+                if (is_string($u) && trim($u) !== '' && !in_array($u, $urls, true)) {
+                    $urls[] = $u;
+                }
+            }
+        }
+        $single = $this->resolveActionPreviewImage($log);
+        if ($single && !in_array($single, $urls, true)) {
+            array_unshift($urls, $single);
+        }
+
+        return array_slice($urls, 0, 4);
+    }
+
+    private function sanitizeActionDataForClient(?array $data): ?array
+    {
+        if (!is_array($data)) {
+            return null;
+        }
+        $hiddenKeys = ['main_image_path', 'gallery_paths', 'color_images', 'image_path', 'logo_path', 'logo', 'receipt_path', 'access_token'];
+        $clean = [];
+        foreach ($data as $k => $v) {
+            if (in_array($k, $hiddenKeys, true)) {
+                continue;
+            }
+            if ($k === 'colors' && is_array($v)) {
+                $clean[$k] = Product::extractColorNames($v);
+                continue;
+            }
+            $clean[$k] = $v;
+        }
+        return $clean;
     }
 
     private function resolveActionPreviewImage(AiActionLog $log): ?string

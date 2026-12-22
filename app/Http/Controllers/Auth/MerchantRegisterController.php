@@ -145,6 +145,7 @@ class MerchantRegisterController extends Controller
                     'country_code' => $countryCode,
                 ],
             ]);
+            \App\Models\Setting::set('store_name', $tenant->name, 'general', $tenant->id);
 
             // Auto-attach Subscription record for free/trial plan
             $freePlan = SubscriptionPlan::where('slug', 'free')->first() ?? SubscriptionPlan::first();

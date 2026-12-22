@@ -78,9 +78,80 @@ class Product extends Model
         return asset('storage/' . $cleanPath);
     }
 
+    public static function extractColorNames(mixed $colors): array
+    {
+        if (is_string($colors)) {
+            $decoded = json_decode($colors, true);
+            $colors = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($colors)) {
+            return [];
+        }
+
+        $names = [];
+        foreach ($colors as $item) {
+            if (is_string($item)) {
+                $name = trim($item);
+            } elseif (is_array($item)) {
+                $name = trim((string) ($item['name'] ?? $item['label'] ?? $item['color'] ?? ''));
+            } elseif (is_object($item)) {
+                $name = trim((string) ($item->name ?? $item->label ?? $item->color ?? ''));
+            } else {
+                $name = '';
+            }
+            if ($name !== '' && !in_array($name, $names, true)) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    public static function extractColorImagePaths(mixed $colors): array
+    {
+        if (is_string($colors)) {
+            $decoded = json_decode($colors, true);
+            $colors = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($colors)) {
+            return [];
+        }
+
+        $paths = [];
+        foreach ($colors as $item) {
+            $img = null;
+            if (is_array($item)) {
+                $img = $item['image'] ?? $item['image_path'] ?? null;
+            } elseif (is_object($item)) {
+                $img = $item->image ?? $item->image_path ?? null;
+            }
+            if (is_string($img)) {
+                $clean = trim($img);
+                if ($clean !== '' && !in_array($clean, $paths, true)) {
+                    $paths[] = $clean;
+                }
+            }
+        }
+
+        return $paths;
+    }
+
     public function getImageDisplayUrlAttribute()
     {
         $path = $this->main_image_path ?: $this->image_url;
+        if (!$path) {
+            if ($this->relationLoaded('images') && $this->images->isNotEmpty()) {
+                $path = $this->images->first()?->image_path;
+            } elseif ($this->exists) {
+                $path = $this->images()->value('image_path');
+            }
+        }
+        if (!$path) {
+            $colorImgs = static::extractColorImagePaths($this->colors);
+            if (!empty($colorImgs)) {
+                $path = $colorImgs[0];
+            }
+        }
         return static::resolveImageUrl($path);
     }
 

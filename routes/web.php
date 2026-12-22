@@ -580,7 +580,7 @@ Route::prefix('admin')->group(function () {
                 return asset('storage/' . ltrim($path, '/'));
             };
 
-            $q = Product::query()->with('category');
+            $q = Product::query()->with(['category', 'images']);
             if ($catId = request('category_id')) {
                 $q->where('category_id', (int) $catId);
             }
@@ -589,34 +589,47 @@ Route::prefix('admin')->group(function () {
             }
             $q->orderByDesc('id');
 
+            $mapPublicProduct = function ($p) use ($formatImg) {
+                $cat = $p->category;
+                $catName = $cat ? ($cat->name_ar ?: ($cat->name ?: $cat->name_en)) : null;
+                $priceAfter = (float) ($p->price_after ?? $p->price);
+                $priceBefore = (float) ($p->price_before ?? 0);
+                $img = $p->image_url ?: $p->main_image_path;
+                if (!$img && $p->relationLoaded('images') && $p->images->isNotEmpty()) {
+                    $img = $p->images->first()?->image_path;
+                }
+                if (!$img) {
+                    $colorImgs = \App\Models\Product::extractColorImagePaths($p->colors);
+                    if (!empty($colorImgs)) {
+                        $img = $colorImgs[0];
+                    }
+                }
+                return [
+                    'id' => $p->id,
+                    'name' => $p->name,
+                    'description' => $p->description,
+                    'price_before' => $priceBefore > $priceAfter ? $priceBefore : null,
+                    'price_after' => $priceAfter,
+                    'currency_prices' => $p->currency_prices ?? [],
+                    'stock' => $p->stock,
+                    'category_id' => $p->category_id,
+                    'category' => $catName,
+                    'image_url' => $formatImg($img),
+                    'sizes' => is_string($p->sizes) ? (json_decode($p->sizes, true) ?: []) : ($p->sizes ?: []),
+                    'colors' => \App\Models\Product::extractColorNames($p->colors),
+                    'custom_variants' => is_string($p->custom_variants) ? (json_decode($p->custom_variants, true) ?: []) : ($p->custom_variants ?: []),
+                    'shipping_type' => $p->shipping_type ?? 'free',
+                    'price_tiers' => is_string($p->price_tiers) ? (json_decode($p->price_tiers, true) ?: []) : ($p->price_tiers ?: []),
+                    'variants_stock' => is_string($p->variants_stock) ? (json_decode($p->variants_stock, true) ?: []) : ($p->variants_stock ?: []),
+                ];
+            };
+
             $page = request('page');
             $limit = (int) request('limit', 12);
 
             if ($page) {
                 $paginated = $q->paginate($limit);
-                $items = collect($paginated->items())->map(function ($p) use ($formatImg) {
-                    $cat = $p->category;
-                    $catName = $cat ? ($cat->name_ar ?: ($cat->name ?: $cat->name_en)) : null;
-                    $img = $p->image_url ?: $p->main_image_path;
-                    return [
-                        'id' => $p->id,
-                        'name' => $p->name,
-                        'description' => $p->description,
-                        'price_before' => $p->price_before,
-                        'price_after' => $p->price_after ?? $p->price,
-                        'currency_prices' => $p->currency_prices ?? [],
-                        'stock' => $p->stock,
-                        'category_id' => $p->category_id,
-                        'category' => $catName,
-                        'image_url' => $formatImg($img),
-                        'sizes' => is_string($p->sizes) ? json_decode($p->sizes, true) : ($p->sizes ?: []),
-                        'colors' => is_string($p->colors) ? json_decode($p->colors, true) : ($p->colors ?: []),
-                        'custom_variants' => is_string($p->custom_variants) ? json_decode($p->custom_variants, true) : ($p->custom_variants ?: []),
-                        'shipping_type' => $p->shipping_type ?? 'free',
-                        'price_tiers' => is_string($p->price_tiers) ? json_decode($p->price_tiers, true) : ($p->price_tiers ?: []),
-                        'variants_stock' => is_string($p->variants_stock) ? json_decode($p->variants_stock, true) : ($p->variants_stock ?: []),
-                    ];
-                });
+                $items = collect($paginated->items())->map($mapPublicProduct);
 
                 return response()->json([
                     'data' => $items,
@@ -631,29 +644,7 @@ Route::prefix('admin')->group(function () {
                 $q->limit((int) $limitReq);
             }
 
-            $items = $q->get()->map(function ($p) use ($formatImg) {
-                $cat = $p->category;
-                $catName = $cat ? ($cat->name_ar ?: ($cat->name ?: $cat->name_en)) : null;
-                $img = $p->image_url ?: $p->main_image_path;
-                return [
-                    'id' => $p->id,
-                    'name' => $p->name,
-                    'description' => $p->description,
-                    'price_before' => $p->price_before,
-                    'price_after' => $p->price_after ?? $p->price,
-                    'currency_prices' => $p->currency_prices ?? [],
-                    'stock' => $p->stock,
-                    'category_id' => $p->category_id,
-                    'category' => $catName,
-                    'image_url' => $formatImg($img),
-                    'sizes' => is_string($p->sizes) ? json_decode($p->sizes, true) : ($p->sizes ?: []),
-                    'colors' => is_string($p->colors) ? json_decode($p->colors, true) : ($p->colors ?: []),
-                    'custom_variants' => is_string($p->custom_variants) ? json_decode($p->custom_variants, true) : ($p->custom_variants ?: []),
-                    'shipping_type' => $p->shipping_type ?? 'free',
-                    'price_tiers' => is_string($p->price_tiers) ? json_decode($p->price_tiers, true) : ($p->price_tiers ?: []),
-                    'variants_stock' => is_string($p->variants_stock) ? json_decode($p->variants_stock, true) : ($p->variants_stock ?: []),
-                ];
-            });
+            $items = $q->get()->map($mapPublicProduct);
             return response()->json(['data' => $items])->header('Access-Control-Allow-Origin', '*');
         });
 
@@ -669,44 +660,57 @@ Route::prefix('admin')->group(function () {
             $p = Product::with(['category', 'images', 'upsells', 'crossSells'])->findOrFail($id);
             $cat = $p->category;
             $catName = $cat ? ($cat->name_ar ?: ($cat->name ?: $cat->name_en)) : null;
-            $images = $p->images ? $p->images->map(fn($img) => $formatImg($img->image_path))->values()->all() : [];
+            $dbImages = $p->images ? $p->images->map(fn($img) => $formatImg($img->image_path))->filter()->values()->all() : [];
+            $colorImagePaths = \App\Models\Product::extractColorImagePaths($p->colors);
+            $colorImages = array_values(array_filter(array_map($formatImg, $colorImagePaths)));
+            $allImages = array_values(array_unique(array_merge($dbImages, $colorImages)));
             
             $mapProduct = function($prod) use ($formatImg) {
                 $img = $prod->image_url ?: $prod->main_image_path;
+                if (!$img) {
+                    $cImgs = \App\Models\Product::extractColorImagePaths($prod->colors);
+                    $img = $cImgs[0] ?? null;
+                }
+                $pAfter = (float) ($prod->price_after ?? $prod->price);
+                $pBefore = (float) ($prod->price_before ?? 0);
                 return [
                     'id'              => $prod->id,
                     'name'            => $prod->name,
-                    'price_before'    => $prod->price_before,
-                    'price_after'     => $prod->price_after ?? $prod->price,
+                    'price_before'    => $pBefore > $pAfter ? $pBefore : null,
+                    'price_after'     => $pAfter,
                     'currency_prices' => $prod->currency_prices ?? [],
                     'stock'           => $prod->stock,
                     'image_url'       => $formatImg($img),
-                    'sizes'           => is_string($prod->sizes) ? json_decode($prod->sizes, true) : ($prod->sizes ?: []),
-                    'colors'          => is_string($prod->colors) ? json_decode($prod->colors, true) : ($prod->colors ?: []),
-                    'custom_variants' => is_string($prod->custom_variants) ? json_decode($prod->custom_variants, true) : ($prod->custom_variants ?: []),
-                    'price_tiers'     => is_string($prod->price_tiers) ? json_decode($prod->price_tiers, true) : ($prod->price_tiers ?: []),
+                    'sizes'           => is_string($prod->sizes) ? (json_decode($prod->sizes, true) ?: []) : ($prod->sizes ?: []),
+                    'colors'          => \App\Models\Product::extractColorNames($prod->colors),
+                    'custom_variants' => is_string($prod->custom_variants) ? (json_decode($prod->custom_variants, true) ?: []) : ($prod->custom_variants ?: []),
+                    'price_tiers'     => is_string($prod->price_tiers) ? (json_decode($prod->price_tiers, true) ?: []) : ($prod->price_tiers ?: []),
                 ];
             };
 
-            $mainImg = $p->image_url ?: $p->main_image_path;
+            $mainImgRaw = $p->image_url ?: $p->main_image_path;
+            $mainImgUrl = $formatImg($mainImgRaw) ?: ($allImages[0] ?? null);
+            $images = array_values(array_filter($allImages, fn($u) => $u !== $mainImgUrl));
+            $priceAfter = (float) ($p->price_after ?? $p->price);
+            $priceBefore = (float) ($p->price_before ?? 0);
 
             $data = [
                 'id' => $p->id,
                 'name' => $p->name,
                 'description' => $p->description,
-                'price_before' => $p->price_before,
-                'price_after' => $p->price_after ?? $p->price,
+                'price_before' => $priceBefore > $priceAfter ? $priceBefore : null,
+                'price_after' => $priceAfter,
                 'stock' => $p->stock,
                 'category_id' => $p->category_id,
                 'category' => $catName,
-                'image_url' => $formatImg($mainImg),
-                'sizes' => is_string($p->sizes) ? json_decode($p->sizes, true) : ($p->sizes ?: []),
-                'colors' => is_string($p->colors) ? json_decode($p->colors, true) : ($p->colors ?: []),
-                'custom_variants' => is_string($p->custom_variants) ? json_decode($p->custom_variants, true) : ($p->custom_variants ?: []),
+                'image_url' => $mainImgUrl,
+                'sizes' => is_string($p->sizes) ? (json_decode($p->sizes, true) ?: []) : ($p->sizes ?: []),
+                'colors' => \App\Models\Product::extractColorNames($p->colors),
+                'custom_variants' => is_string($p->custom_variants) ? (json_decode($p->custom_variants, true) ?: []) : ($p->custom_variants ?: []),
                 'images' => $images,
                 'shipping_type' => $p->shipping_type ?? 'free',
-                'price_tiers' => is_string($p->price_tiers) ? json_decode($p->price_tiers, true) : ($p->price_tiers ?: []),
-                'variants_stock' => is_string($p->variants_stock) ? json_decode($p->variants_stock, true) : ($p->variants_stock ?: []),
+                'price_tiers' => is_string($p->price_tiers) ? (json_decode($p->price_tiers, true) ?: []) : ($p->price_tiers ?: []),
+                'variants_stock' => is_string($p->variants_stock) ? (json_decode($p->variants_stock, true) ?: []) : ($p->variants_stock ?: []),
                 'upsells' => $p->upsells->map($mapProduct)->values()->all(),
                 'cross_sells' => $p->crossSells->map($mapProduct)->values()->all(),
             ];
@@ -864,10 +868,12 @@ Route::prefix('admin')->group(function () {
             $bestOffersLimit = (int) \App\Models\Setting::get('homepage_best_offers_limit', 4);
             $latestProductsLimit = (int) \App\Models\Setting::get('homepage_latest_products_limit', 4);
 
+            $tenantCtx = app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null;
+            $resolvedStoreName = \App\Models\Setting::get('store_name') ?: ($tenantCtx?->name ?: 'المتجر');
             $data = [
                 'phone'                       => \App\Models\Setting::get('phone', '01066571999'),
                 'whatsapp'                    => \App\Models\Setting::get('whatsapp', '201066571999'),
-                'store_name'                  => \App\Models\Setting::get('store_name', 'Store'),
+                'store_name'                  => $resolvedStoreName,
                 'logo_url'                    => \App\Models\Setting::get('logo') ? asset('storage/' . \App\Models\Setting::get('logo')) : asset('images/logo.png'),
                 'facebook_pixel_id'           => \App\Models\Setting::get('facebook_pixel_id', ''),
                 'tiktok_pixel_id'             => \App\Models\Setting::get('tiktok_pixel_id', ''),
@@ -875,12 +881,14 @@ Route::prefix('admin')->group(function () {
                 'google_analytics_id'         => \App\Models\Setting::get('google_analytics_id', ''),
                 'facebook_page'               => \App\Models\Setting::get('facebook_page') ?: 'https://facebook.com',
                 'instagram_page'              => \App\Models\Setting::get('instagram_page') ?: 'https://instagram.com',
-                'currency'                    => app(\App\Services\CurrencyService::class)->resolveActiveCurrency(request(), app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null),
-                'base_currency'               => (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class)->base_currency : 'EGP') ?? 'EGP',
-                'enabled_currencies'          => app(\App\Services\CurrencyService::class)->getTenantEnabledCurrencies(app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null),
-                'exchange_rates'              => app(\App\Services\CurrencyService::class)->getExchangeRates(app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null),
-                'vat_enabled'                 => (bool) (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class)->vat_enabled : false),
-                'vat_rate'                    => (float) (app()->bound(\App\Models\Tenant::class) ? (app(\App\Models\Tenant::class)->vat_rate ?? 15.00) : 15.00),
+                'currency'                    => app(\App\Services\CurrencyService::class)->resolveActiveCurrency(request(), $tenantCtx),
+                'base_currency'               => ($tenantCtx?->base_currency) ?? 'EGP',
+                'enabled_currencies'          => app(\App\Services\CurrencyService::class)->getTenantEnabledCurrencies($tenantCtx),
+                'exchange_rates'              => app(\App\Services\CurrencyService::class)->getExchangeRates($tenantCtx),
+                'vat_enabled'                 => (bool) ($tenantCtx?->vat_enabled ?? false),
+                'vat_rate'                    => (float) ($tenantCtx?->vat_rate ?? 15.00),
+                'show_fake_visitors'          => (string) \App\Models\Setting::get('show_fake_visitors', '0') === '1',
+                'show_countdown_timer'        => (string) \App\Models\Setting::get('show_countdown_timer', '0') === '1',
                 'tiktok_page'                 => \App\Models\Setting::get('tiktok_page') ?: 'https://tiktok.com',
                 'google_maps_url'             => \App\Models\Setting::get('google_maps_url') ?: 'https://maps.google.com',
                 'address'                     => \App\Models\Setting::get('address') ?: 'مصر',

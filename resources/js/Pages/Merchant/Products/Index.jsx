@@ -8,6 +8,7 @@ export default function ProductsIndex({ products, categories, filters }) {
     const [search, setSearch] = useState(filters?.q || '');
     const [categoryId, setCategoryId] = useState(filters?.category_id || '');
     const [deletingId, setDeletingId] = useState(null);
+    const [confirmDeleteProduct, setConfirmDeleteProduct] = useState(null);
     const [copiedId, setCopiedId] = useState(null);
 
     const handleCopyLink = (productId) => {
@@ -24,10 +25,19 @@ export default function ProductsIndex({ products, categories, filters }) {
     };
 
     const handleDelete = (product) => {
-        if (!confirm(`هل أنت متأكد من حذف "${product.name}"؟ هذا الإجراء لا يمكن التراجع عنه.`)) return;
-        setDeletingId(product.id);
-        router.delete(`/admin/products/${product.id}`, {
-            onFinish: () => setDeletingId(null),
+        setConfirmDeleteProduct(product);
+    };
+
+    const executeDelete = () => {
+        if (!confirmDeleteProduct) return;
+        const target = confirmDeleteProduct;
+        setDeletingId(target.id);
+        router.delete(`/admin/products/${target.id}`, {
+            preserveScroll: true,
+            onFinish: () => {
+                setDeletingId(null);
+                setConfirmDeleteProduct(null);
+            },
         });
     };
 
@@ -181,7 +191,7 @@ export default function ProductsIndex({ products, categories, filters }) {
                                             </td>
                                             <td className="px-4 py-3">
                                                 <div className="font-bold text-gray-900">{formatPrice(product.price_after || product.price)}</div>
-                                                {product.price_before && (
+                                                {Number(product.price_before || 0) > Number(product.price_after || product.price || 0) && (
                                                     <div className="text-xs text-gray-400 line-through">{formatPrice(product.price_before)}</div>
                                                 )}
                                             </td>
@@ -299,6 +309,35 @@ export default function ProductsIndex({ products, categories, filters }) {
                     )}
                 </div>
             </div>
+
+            {confirmDeleteProduct && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4" dir="rtl">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
+                        <h3 className="text-base font-extrabold text-gray-900">تأكيد حذف المنتج</h3>
+                        <p className="text-sm text-gray-600 leading-relaxed">
+                            هل أنت متأكد من حذف المنتج «{confirmDeleteProduct.name}» نهائياً؟ لا يمكن التراجع عن هذا الإجراء.
+                        </p>
+                        <div className="flex items-center justify-end gap-2 pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmDeleteProduct(null)}
+                                disabled={deletingId === confirmDeleteProduct.id}
+                                className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 transition-colors"
+                            >
+                                إلغاء
+                            </button>
+                            <button
+                                type="button"
+                                onClick={executeDelete}
+                                disabled={deletingId === confirmDeleteProduct.id}
+                                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors disabled:opacity-50"
+                            >
+                                {deletingId === confirmDeleteProduct.id ? 'جاري الحذف...' : 'نعم، احذف المنتج'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </MerchantLayout>
     );
 }

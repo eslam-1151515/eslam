@@ -788,6 +788,9 @@ function formatPrice(after, before, productObj){
   }
 }
 
+const NO_IMAGE_PLACEHOLDER = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect width="600" height="400" fill="#f1f5f9"/><g fill="none" stroke="#cbd5e1" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><rect x="235" y="130" width="130" height="100" rx="14"/><circle cx="272" cy="165" r="10"/><path d="M245 215l35-35 28 28 22-22 25 29"/></g><text x="300" y="278" font-family="Cairo, Arial, sans-serif" font-size="24" font-weight="700" fill="#94a3b8" text-anchor="middle">بدون صورة</text></svg>');
+window.__NO_IMAGE_PLACEHOLDER__ = NO_IMAGE_PLACEHOLDER;
+
 function productCard(p){
   const card = createEl('div','card');
   card.style.position = 'relative';
@@ -797,7 +800,7 @@ function productCard(p){
   imgContainer.style.overflow = 'hidden';
 
   const link = createEl('a'); link.href = `/shop/product.html?id=${p.id}`; link.style.textDecoration='none'; link.style.color='inherit'; link.style.display = 'block';
-  const img = createEl('img'); img.src = p.image_url || 'https://dummyimage.com/600x400/e5e7eb/9ca3af.png&text=No+Image'; img.alt=p.name||''; link.appendChild(img);
+  const img = createEl('img'); img.src = p.image_url || NO_IMAGE_PLACEHOLDER; img.onerror = function(){ this.onerror = null; this.src = NO_IMAGE_PLACEHOLDER; }; img.alt=p.name||''; link.appendChild(img);
   imgContainer.appendChild(link);
   
   // Discount badge overlaid on top of the image
@@ -1046,7 +1049,7 @@ function categoryCard(c){
   });
   
   const img = createEl('img'); 
-  img.src = c.image_url || 'https://dummyimage.com/600x400/e5e7eb/9ca3af.png&text=No+Image'; 
+  img.src = c.image_url || NO_IMAGE_PLACEHOLDER; img.onerror = function(){ this.onerror = null; this.src = NO_IMAGE_PLACEHOLDER; };
   img.alt = c.name || ''; 
   card.appendChild(img);
   

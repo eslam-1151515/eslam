@@ -59,15 +59,28 @@ export default function Edit({ product, categories, allProducts = [], currencyCo
         if (!val) return [];
         try {
             const arr = typeof val === 'string' ? JSON.parse(val) : (Array.isArray(val) ? val : []);
-            return arr.map(t => {
+            return Array.isArray(arr) ? arr.map(t => {
                 if (t && typeof t === 'object' && t.price !== undefined) {
                     return { ...t, price: t.price ? Math.round(Number(t.price)) : '' };
                 }
                 return t;
-            });
+            }) : [];
         } catch (e) {
             return [];
         }
+    };
+
+    const normalizeStringArray = (val) => {
+        const arr = parseJSON(val);
+        return arr
+            .map((item) => {
+                if (typeof item === 'string') return item.trim();
+                if (item && typeof item === 'object') {
+                    return String(item.name || item.label || item.color || item.value || '').trim();
+                }
+                return item !== null && item !== undefined ? String(item).trim() : '';
+            })
+            .filter(Boolean);
     };
 
     const [customVariantInputs, setCustomVariantInputs] = useState({});
@@ -94,11 +107,11 @@ export default function Edit({ product, categories, allProducts = [], currencyCo
             acc[img.id] = img.variant_label || '';
             return acc;
         }, {}),
-        sizes: parseJSON(product.sizes),
-        colors: parseJSON(product.colors),
+        sizes: normalizeStringArray(product.sizes),
+        colors: normalizeStringArray(product.colors),
         custom_variants: parseJSON(product.custom_variants),
-        price_tiers_json: product.price_tiers || '[]',
-        variants_stock: product.variants_stock || '',
+        price_tiers_json: typeof product.price_tiers === 'string' ? product.price_tiers : JSON.stringify(product.price_tiers || []),
+        variants_stock: typeof product.variants_stock === 'string' ? product.variants_stock : JSON.stringify(product.variants_stock || []),
         upsell_ids: (product.upsells || []).map(p => p.id),
         cross_sell_ids: (product.cross_sells || product.crossSells || []).map(p => p.id),
         currency_prices: product.currency_prices || { SAR: '', USD: '', EGP: '' },
@@ -210,9 +223,9 @@ export default function Edit({ product, categories, allProducts = [], currencyCo
     };
 
     // Variant Combinations
-    const activeSizes = data.sizes.filter(s => s.trim() !== '');
-    const activeColors = data.colors.filter(c => c.trim() !== '');
-    const activeCustomVariants = (data.custom_variants || []).filter(cv => cv.name && cv.name.trim() !== '' && cv.values && cv.values.filter(v => v.trim() !== '').length > 0);
+    const activeSizes = (Array.isArray(data.sizes) ? data.sizes : []).map(s => String(s || '').trim()).filter(Boolean);
+    const activeColors = (Array.isArray(data.colors) ? data.colors : []).map(c => typeof c === 'string' ? c.trim() : String(c?.name || c?.label || '').trim()).filter(Boolean);
+    const activeCustomVariants = (Array.isArray(data.custom_variants) ? data.custom_variants : []).filter(cv => cv && cv.name && String(cv.name).trim() !== '' && Array.isArray(cv.values) && cv.values.filter(v => String(v || '').trim() !== '').length > 0);
     const hasVariants = activeSizes.length > 0 || activeColors.length > 0 || activeCustomVariants.length > 0;
 
     const isComboEqual = (v1, v2) => {

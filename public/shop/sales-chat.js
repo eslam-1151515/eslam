@@ -373,8 +373,10 @@
   function renderLauncher() {
     var avatar = state.config.persona_avatar || '/images/sales-avatars/sara.jpg';
     var persona = state.config.persona_name || 'سارة';
-    var showTeaser = false;
-    try { showTeaser = !sessionStorage.getItem(TEASER_KEY); } catch (e) {}
+    var showTeaser = Boolean(state.config && state.config.show_teaser === true);
+    if (showTeaser) {
+      try { showTeaser = !sessionStorage.getItem(TEASER_KEY); } catch (e) {}
+    }
 
     root.innerHTML =
       (showTeaser ? '<div class="os-sc-teaser" id="osScTeaser"><button type="button" class="os-sc-teaser-close" id="osScTeaserClose">&times;</button>' + escapeHtml(state.config.welcome_message) + '</div>' : '') +

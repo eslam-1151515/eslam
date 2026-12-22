@@ -76,6 +76,7 @@ class RegisteredUserController extends Controller
                 'auto_detect_currency' => true,
                 'is_active' => true,
             ]);
+            \App\Models\Setting::set('store_name', $tenant->name, 'general', $tenant->id);
 
             // 2. Create User
             $userData = [

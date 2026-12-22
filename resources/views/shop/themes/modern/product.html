@@ -144,8 +144,8 @@
 
     <footer class="container footer" style="text-align: center; padding: 24px 16px; color: #64748b; font-size: 14px; border-top: 1px solid #f1f5f9; margin-top: 40px; margin-bottom: 20px;">
     <div dir="ltr" style="display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 500; direction: ltr;">
-      <span>Powered by</span>
-      <a href="http://ordersaif.com" target="_blank" rel="noopener noreferrer" style="font-weight: 800; color: #4f46e5; text-decoration: none; transition: color 0.2s;">Order Saif</a>
+      <span>مشغل بواسطة</span>
+      <a href="http://ordersaif.com" target="_blank" rel="noopener noreferrer" style="font-weight: 800; color: #4f46e5; text-decoration: none; transition: color 0.2s;">أوردر سيف</a>
     </div>
   </footer>
 
@@ -488,7 +488,9 @@
           window.restoreProductPageRecoveredSelections();
         }
       }, 600);
-      initFakeVisitors();
+      if (window.__SITE_SETTINGS__ && window.__SITE_SETTINGS__.show_fake_visitors === true) {
+        initFakeVisitors();
+      }
       loadRelated(data.category_id, data.id);
       
       // Load Cross-sells
@@ -526,7 +528,7 @@
           <div class="card p-gallery-card" style="padding:16px">
             <div class="p-gallery">
               <div class="p-main">
-                <img id="pMain" src="${imgs[0] || ''}" alt="${p.name || ''}">
+                <img id="pMain" src="${imgs[0] || (window.__NO_IMAGE_PLACEHOLDER__ || 'data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22600%22%20height%3D%22400%22%20viewBox%3D%220%200%20600%20400%22%3E%3Crect%20width%3D%22600%22%20height%3D%22400%22%20fill%3D%22%23f1f5f9%22%2F%3E%3Ctext%20x%3D%22300%22%20y%3D%22210%22%20font-family%3D%22Cairo%2CArial%2Csans-serif%22%20font-size%3D%2226%22%20font-weight%3D%22700%22%20fill%3D%22%2394a3b8%22%20text-anchor%3D%22middle%22%3E%D8%A8%D8%AF%D9%88%D9%86%20%D8%B5%D9%88%D8%B1%D8%A9%3C%2Ftext%3E%3C%2Fsvg%3E')}" onerror="this.onerror=null;this.src=(window.__NO_IMAGE_PLACEHOLDER__ || 'data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22600%22%20height%3D%22400%22%20viewBox%3D%220%200%20600%20400%22%3E%3Crect%20width%3D%22600%22%20height%3D%22400%22%20fill%3D%22%23f1f5f9%22%2F%3E%3Ctext%20x%3D%22300%22%20y%3D%22210%22%20font-family%3D%22Cairo%2CArial%2Csans-serif%22%20font-size%3D%2226%22%20font-weight%3D%22700%22%20fill%3D%22%2394a3b8%22%20text-anchor%3D%22middle%22%3E%D8%A8%D8%AF%D9%88%D9%86%20%D8%B5%D9%88%D8%B1%D8%A9%3C%2Ftext%3E%3C%2Fsvg%3E')" alt="${p.name || ''}">
               </div>
               <div class="p-thumbs">${imgs.map((src, i) => `<button class="p-thumb ${i === 0 ? 'active' : ''}" data-idx="${i}"><img src="${src}" alt="thumb ${i + 1}"></button>`).join('')}</div>
             </div>
@@ -535,7 +537,7 @@
             <h1 style="margin:0 0 8px">${p.name || 'منتج'}</h1>
             <div class="muted" style="margin-bottom:8px">${p.category || ''}</div>
             <!-- Live Visitors Watching Banner -->
-            <div class="fake_visitors_container" style="display: inline-flex; align-items: center; gap: 8px; border: 1px solid #e5e7eb; border-radius: 26px; padding: 6px 14px; background: #f9fafb; font-size: 0.85rem; color: #374151; font-family: Cairo, sans-serif; font-weight: 600; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+            <div class="fake_visitors_container" style="display: ${window.__SITE_SETTINGS__ && window.__SITE_SETTINGS__.show_fake_visitors === true ? 'inline-flex' : 'none'}; align-items: center; gap: 8px; border: 1px solid #e5e7eb; border-radius: 26px; padding: 6px 14px; background: #f9fafb; font-size: 0.85rem; color: #374151; font-family: Cairo, sans-serif; font-weight: 600; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
               <span style="position: relative; display: inline-flex; width: 10px; height: 10px; align-items: center; justify-content: center;">
                 <span style="position: absolute; display: inline-flex; width: 100%; height: 100%; border-radius: 9999px; background-color: #10b981; opacity: 0.75; animation: livePing 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></span>
                 <span style="position: relative; display: inline-flex; border-radius: 9999px; width: 8px; height: 8px; background-color: #059669;"></span>
@@ -554,7 +556,7 @@
               <div id="stockIndicator"></div>
             </div>
             <!-- COUNTDOWN TIMER -->
-            ${p.price_before && p.price_before > (p.price_after || 0) ? `
+            ${(window.__SITE_SETTINGS__ && window.__SITE_SETTINGS__.show_countdown_timer === true) && p.price_before && p.price_before > (p.price_after || 0) ? `
             <div id="productCountdown">
               <div class="cd-label">
                 <i class="fa fa-fire"></i>
@@ -1242,21 +1244,25 @@
       `;
 
       tiers.forEach(t => {
-        const oldTotalPrice = basePriceBefore * t.min_qty;
-        const totalSavings = oldTotalPrice - t.price;
+        const minQty = Math.max(1, Number(t.min_qty) || 1);
+        const rawTierPrice = Number(t.price) || 0;
+        const tierTotal = (minQty >= 2 && rawTierPrice > 0 && rawTierPrice < basePrice) ? (rawTierPrice * minQty) : rawTierPrice;
+        const unitPriceAfter = Math.round(tierTotal / minQty);
+        const oldTotalPrice = basePriceBefore * minQty;
+        const totalSavings = Math.max(0, oldTotalPrice - tierTotal);
 
         html += `
             <label class="bundle-option" style="border: 2px solid #e5e7eb; background: transparent; padding: 10px 14px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; transition: all 0.2s; box-sizing: border-box; width: 100%;">
               <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto;">
-                <input type="radio" name="bundle_tier" value="${t.min_qty}" data-price="${t.price}" onchange="updateBundleSelection(this)" style="width: 18px; height: 18px; accent-color: #2563eb; flex-shrink: 0;">
+                <input type="radio" name="bundle_tier" value="${minQty}" data-price="${tierTotal}" onchange="updateBundleSelection(this)" style="width: 18px; height: 18px; accent-color: #2563eb; flex-shrink: 0;">
                 <div style="display: flex; flex-direction: column; min-width: 0;">
-                  <span style="font-weight: 700; font-size: 0.95rem; color: #111827;">${t.min_qty} قطع (توفير!)</span>
+                  <span style="font-weight: 700; font-size: 0.95rem; color: #111827;">${minQty} قطع (${BirdCart.formatEGP(unitPriceAfter)} للقطعة)</span>
                   ${totalSavings > 0 ? `<span style="font-size: 0.8rem; color: #16a34a; font-weight: 700;">وفر ${BirdCart.formatEGP(totalSavings)}</span>` : ''}
                 </div>
               </div>
               <div style="text-align: left; flex-shrink: 0;">
-                <div style="font-weight: bold; color: #2563eb; font-size: 1.05rem;">${BirdCart.formatEGP(t.price)} <span style="font-size:0.75rem;font-weight:normal;">/ الإجمالي</span></div>
-                ${oldTotalPrice > t.price ? `<div style="font-size: 0.8rem; color: #6b7280; text-decoration: line-through;">بدلاً من ${BirdCart.formatEGP(oldTotalPrice)}</div>` : ''}
+                <div style="font-weight: bold; color: #2563eb; font-size: 1.05rem;">${BirdCart.formatEGP(tierTotal)} <span style="font-size:0.75rem;font-weight:normal;">/ الإجمالي</span></div>
+                ${oldTotalPrice > tierTotal ? `<div style="font-size: 0.8rem; color: #6b7280; text-decoration: line-through;">بدلاً من ${BirdCart.formatEGP(oldTotalPrice)}</div>` : ''}
               </div>
             </label>
         `;
@@ -1272,7 +1278,7 @@
     function renderSizesAndColors(p, qty = 1) {
       let html = '';
       let sizes = p.sizes || []; if (typeof sizes === 'string') { try { sizes = JSON.parse(sizes); } catch(e) { sizes = []; } }
-      let colors = p.colors || []; if (typeof colors === 'string') { try { colors = JSON.parse(colors); } catch(e) { colors = []; } }
+      let colors = p.colors || []; if (typeof colors === 'string') { try { colors = JSON.parse(colors); } catch(e) { colors = []; } } if (Array.isArray(colors)) { colors = colors.map(c => typeof c === 'string' ? c.trim() : (c && (c.name || c.label || c.color) ? String(c.name || c.label || c.color).trim() : '')).filter(Boolean); }
 
       let customVariants = [];
       if (p.custom_variants) {

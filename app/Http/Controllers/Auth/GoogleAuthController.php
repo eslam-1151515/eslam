@@ -133,6 +133,7 @@ class GoogleAuthController extends Controller
                         'activity' => 'تجارة عامة',
                     ],
                 ]);
+                \App\Models\Setting::set('store_name', $tenant->name, 'general', $tenant->id);
 
                 // 2. Create User
                 $user = User::create([
@@ -262,6 +263,7 @@ class GoogleAuthController extends Controller
                 'slug' => strtolower($request->subdomain),
                 'is_active' => true,
             ]);
+            \App\Models\Setting::set('store_name', $tenant->name, 'general', $tenant->id);
 
             // 2. Create User
             $user = User::create([
@@ -272,6 +274,7 @@ class GoogleAuthController extends Controller
                 'user_type' => 'merchant',
                 'is_active' => true,
             ]);
+            \App\Models\Setting::set('store_name', $tenant->name, 'general', $tenant->id);
 
             // 3. Link owner on Tenant
             $tenant->update(['owner_id' => $user->id]);

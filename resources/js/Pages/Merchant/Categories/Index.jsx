@@ -8,6 +8,8 @@ export default function CategoriesIndex({ categories, parentCategories, mainCate
     const [editingCategory, setEditingCategory] = useState(null);
     const [showFormModal, setShowFormModal] = useState(false);
     const [zoomImage, setZoomImage] = useState(null);
+    const [confirmDeleteCategory, setConfirmDeleteCategory] = useState(null);
+    const [deletingId, setDeletingId] = useState(null);
 
     // Form for create/edit
     const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
@@ -103,8 +105,20 @@ export default function CategoriesIndex({ categories, parentCategories, mainCate
     };
 
     const handleDelete = (category) => {
-        if (!confirm(`هل أنت متأكد من حذف تصنيف "${category.name_ar || category.name}"؟`)) return;
-        router.delete(`/admin/categories/${category.id}`);
+        setConfirmDeleteCategory(category);
+    };
+
+    const executeDelete = () => {
+        if (!confirmDeleteCategory) return;
+        const target = confirmDeleteCategory;
+        setDeletingId(target.id);
+        router.delete(`/admin/categories/${target.id}`, {
+            preserveScroll: true,
+            onFinish: () => {
+                setDeletingId(null);
+                setConfirmDeleteCategory(null);
+            },
+        });
     };
 
     return (
@@ -117,7 +131,7 @@ export default function CategoriesIndex({ categories, parentCategories, mainCate
                     <div>
                         <h2 className="text-2xl font-bold text-gray-900">التصنيفات</h2>
                         <p className="text-sm text-gray-500 mt-0.5">
-                            إجمالي {categories.total} تصنيف
+                            إجمالي {(mainCategoryOptions?.length || 0) + (categories.total || 0)} ({mainCategoryOptions?.length || 0} قسم رئيسي • {categories.total || 0} تصنيف فرعي)
                         </p>
                     </div>
                     <button
@@ -178,6 +192,37 @@ export default function CategoriesIndex({ categories, parentCategories, mainCate
                     <div className="p-4 bg-red-50 border-r-4 border-red-500 rounded-lg text-red-800 text-sm font-medium flex items-center gap-2">
                         <span>⚠️</span>
                         {flash.error}
+                    </div>
+                )}
+
+                {/* Main Categories Overview */}
+                {Array.isArray(mainCategoryOptions) && mainCategoryOptions.length > 0 && (
+                    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+                        <div className="flex items-center justify-between mb-3">
+                            <h3 className="text-sm font-bold text-gray-800">الأقسام الرئيسية ({mainCategoryOptions.length})</h3>
+                            <a
+                                href="/admin/settings?tab=categories"
+                                className="text-xs font-semibold text-orange-600 hover:text-orange-700"
+                            >
+                                إدارة الأقسام الرئيسية
+                            </a>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            {mainCategoryOptions.map((mainName) => {
+                                const subCount = (categories.data || []).filter((c) => c.main_category === mainName).length;
+                                return (
+                                    <div
+                                        key={mainName}
+                                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold"
+                                    >
+                                        <span>{mainName}</span>
+                                        <span className="px-1.5 py-0.5 rounded bg-white text-amber-700 border border-amber-200 text-[11px]">
+                                            {subCount} فرعي
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </div>
                     </div>
                 )}
 
@@ -451,6 +496,34 @@ export default function CategoriesIndex({ categories, parentCategories, mainCate
                                 alt={zoomImage.title || 'معاينة'}
                                 className="max-w-full max-h-[72vh] object-contain rounded-lg shadow-lg border border-white/5"
                             />
+                        </div>
+                    </div>
+                </div>
+            )}
+            {confirmDeleteCategory && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4" dir="rtl">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
+                        <h3 className="text-base font-extrabold text-gray-900">تأكيد حذف التصنيف</h3>
+                        <p className="text-sm text-gray-600 leading-relaxed">
+                            هل أنت متأكد من حذف تصنيف «{confirmDeleteCategory.name_ar || confirmDeleteCategory.name}»؟
+                        </p>
+                        <div className="flex items-center justify-end gap-2 pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCategory(null)}
+                                disabled={deletingId === confirmDeleteCategory.id}
+                                className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 transition-colors"
+                            >
+                                إلغاء
+                            </button>
+                            <button
+                                type="button"
+                                onClick={executeDelete}
+                                disabled={deletingId === confirmDeleteCategory.id}
+                                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors disabled:opacity-50"
+                            >
+                                {deletingId === confirmDeleteCategory.id ? 'جاري الحذف...' : 'نعم، احذف التصنيف'}
+                            </button>
                         </div>
                     </div>
                 </div>

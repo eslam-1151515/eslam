@@ -199,11 +199,13 @@ class AiAssistantController extends Controller
             }
 
             return response()->json([
+                'version'           => $result['version'] ?? \App\Services\Ai\QolGazarService::VERSION,
                 'conversation_id'   => $result['conversation_id'] ?? ($result['conversation']['id'] ?? null),
                 'conversation'      => $result['conversation'] ?? null,
                 'user_message'      => $result['user_message'] ?? null,
                 'assistant_message' => $result['assistant_message'] ?? null,
                 'action_logs'       => $result['action_logs'] ?? [],
+                'superseded_action_ids' => $result['superseded_action_ids'] ?? [],
                 'limits'            => $result['limits'] ?? null,
             ]);
         } catch (\Illuminate\Validation\ValidationException|\Symfony\Component\HttpKernel\Exception\HttpException $e) {

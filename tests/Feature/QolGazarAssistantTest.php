@@ -657,4 +657,165 @@ class QolGazarAssistantTest extends TestCase
         $this->assertSame('30', Setting::getGlobal('ai_max_messages_per_conversation'));
         $this->assertSame('200', Setting::getGlobal('ai_daily_message_limit'));
     }
+
+    public function test_public_api_normalizes_colors_images_store_name_and_hides_fake_visitors(): void
+    {
+        $this->bindTenant($this->tenantA);
+        $cat = Category::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)->first();
+        $product = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'category_id' => $cat->id,
+            'name' => 'هودي اختبار متغيرات',
+            'price' => 700,
+            'price_after' => 700,
+            'price_before' => 0,
+            'stock' => 28,
+            'sizes' => ['M', 'L'],
+            'colors' => [
+                ['name' => 'أحمر', 'image' => 'ai-uploads/1/red.png'],
+                ['name' => 'أسود', 'image' => 'ai-uploads/1/black.png'],
+            ],
+            'variants_stock' => [
+                ['size' => 'M', 'color' => 'أحمر', 'qty' => 10, 'price' => 700],
+            ],
+            'shipping_type' => 'governorate',
+        ]);
+
+        $res = $this->getJson($this->merchantUrl($this->tenantA, "/public-api/products/{$product->id}"))
+            ->assertOk();
+
+        $this->assertSame(['أحمر', 'أسود'], $res->json('data.colors'));
+        $this->assertNotNull($res->json('data.image_url'));
+        $this->assertStringContainsString('red.png', (string) $res->json('data.image_url'));
+        $this->assertCount(1, $res->json('data.images'));
+        $this->assertNull($res->json('data.price_before'));
+
+        $settingsRes = $this->getJson($this->merchantUrl($this->tenantA, '/public-api/settings'))
+            ->assertOk();
+        $this->assertSame('Store A', $settingsRes->json('data.store_name'));
+        $this->assertFalse((bool) $settingsRes->json('data.show_fake_visitors'));
+        $this->assertFalse((bool) $settingsRes->json('data.show_countdown_timer'));
+    }
+
+    public function test_bugs_2_to_11_single_search_guards_cover_duplicates_variants_and_version(): void
+    {
+        $executor = app(QolGazarToolExecutor::class);
+        $service = app(QolGazarService::class);
+        $conv = AiConversation::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->merchantA->id,
+            'status' => 'active',
+        ]);
+        $cat = Category::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)->first();
+
+        // Bug 2: Exact single product update succeeds even with sibling products sharing keywords
+        $red = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id, 'category_id' => $cat->id,
+            'name' => 'تيشيرت اختبار أحمر 1222', 'price' => 450, 'price_after' => 450, 'stock' => 20,
+        ]);
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id, 'category_id' => $cat->id,
+            'name' => 'تيشيرت اختبار أزرق 1222', 'price' => 500, 'price_after' => 500, 'stock' => 15,
+        ]);
+
+        $updExact = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'update_product', [
+            'product_name' => 'تيشيرت اختبار أحمر 1222', 'price' => 475,
+        ]);
+        $this->assertTrue($updExact['result']['pending_confirmation'] ?? false);
+
+        // Colloquial search ("التيشيرت الاحمر بتاع الاختبار 1222")
+        $updColloq = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'update_product', [
+            'product_name' => 'التيشيرت الاحمر بتاع الاختبار 1222', 'stock' => 18,
+        ]);
+        $this->assertTrue($updColloq['result']['pending_confirmation'] ?? false);
+
+        // Bug 5: Duplicate product/category/main_category detection
+        $dupProd = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'create_product', [
+            'name' => 'تيشيرت اختبار أحمر 1222', 'price' => 450, 'category_id' => $cat->id,
+        ]);
+        $this->assertTrue($dupProd['result']['duplicate_detected'] ?? false);
+        $this->assertNull($dupProd['action_log']);
+
+        $dupCat = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'create_category', [
+            'name' => $cat->name_ar ?: $cat->name,
+        ]);
+        $this->assertTrue($dupCat['result']['duplicate_detected'] ?? false);
+
+        $dupMain = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'create_main_category', [
+            'name' => 'ملابس',
+        ]);
+        $this->assertTrue($dupMain['result']['duplicate_detected'] ?? false);
+
+        // Bug 6: Variants with 'stock' key sum to 28, color_images set main_image_path & ProductImage, unit_price tier normalized
+        $hoodieStage = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'create_product', [
+            'name' => 'هودي جديد 1222',
+            'price' => 700,
+            'category_id' => $cat->id,
+            'sizes' => ['M', 'L'],
+            'colors' => ['أحمر', 'أسود'],
+            'color_images' => [
+                ['color' => 'أحمر', 'image_path' => "ai-uploads/{$this->tenantA->id}/h_red.png"],
+                ['color' => 'أسود', 'image_path' => "ai-uploads/{$this->tenantA->id}/h_black.png"],
+            ],
+            'variants_stock' => [
+                ['size' => 'M', 'color' => 'أحمر', 'stock' => 10, 'price' => 700],
+                ['size' => 'M', 'color' => 'أسود', 'stock' => 8, 'price' => 720],
+                ['size' => 'L', 'color' => 'أحمر', 'stock' => 6, 'price' => 750],
+                ['size' => 'L', 'color' => 'أسود', 'stock' => 4, 'price' => 780],
+            ],
+            'price_tiers' => [['min_qty' => 2, 'unit_price' => 650]],
+        ]);
+        $executor->executeConfirmedAction($this->tenantA, $hoodieStage['action_log']);
+        $hoodie = Product::withoutGlobalScopes()->where('name', 'هودي جديد 1222')->first();
+        $this->assertSame(28, (int) $hoodie->stock);
+        $this->assertSame(['أحمر', 'أسود'], $hoodie->colors);
+        $this->assertSame("ai-uploads/{$this->tenantA->id}/h_red.png", $hoodie->main_image_path);
+        $this->assertSame(2, $hoodie->images()->count());
+        $this->assertSame(1300, (int) $hoodie->price_tiers[0]['price']);
+
+        // Bug 7: Non-existent category_name never silently falls back to wrong category
+        $badCatStage = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'create_product', [
+            'name' => 'منتج قسم غلط', 'price' => 100, 'category_name' => 'قسم غير موجود نهائياً',
+        ]);
+        $this->assertArrayHasKey('error', $badCatStage['result']);
+        $this->assertNull($badCatStage['action_log']);
+
+        // Bug 4: Cover updates banner ONLY without touching logo
+        Setting::set('logo', "ai-uploads/{$this->tenantA->id}/mylogo.png", 'general', $this->tenantA->id);
+        $this->tenantA->update(['logo' => "ai-uploads/{$this->tenantA->id}/mylogo.png"]);
+        $coverStage = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'update_store_cover', [
+            'image_path' => "ai-uploads/{$this->tenantA->id}/mycover.png",
+        ]);
+        $executor->executeConfirmedAction($this->tenantA, $coverStage['action_log']);
+        $this->assertSame("ai-uploads/{$this->tenantA->id}/mylogo.png", Setting::get('logo', null, $this->tenantA->id));
+        $firstBanner = Banner::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)->orderBy('order')->orderBy('id')->first();
+        $this->assertSame("ai-uploads/{$this->tenantA->id}/mycover.png", $firstBanner->image_path);
+
+        // Bug 8: delete_store_logo removes logo only
+        $delLogoStage = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'delete_store_logo', []);
+        $executor->executeConfirmedAction($this->tenantA, $delLogoStage['action_log']);
+        $this->assertNull($this->tenantA->fresh()->logo);
+
+        // Bug 10: extractNavLinks strips internal IDs & upload paths
+        [$cleaned] = $service->extractNavLinks('المنتج (ID: 809) وصورته ai-uploads/59/img_abc123.png');
+        $this->assertStringNotContainsString('ID: 809', $cleaned);
+        $this->assertStringNotContainsString('ai-uploads/', $cleaned);
+
+        // Bug 3: Stale pending confirmation cards are auto-cancelled on new user message
+        $this->assertSame('pending_confirmation', $updExact['action_log']->fresh()->status);
+        $mockVertex = Mockery::mock(VertexAiService::class);
+        $mockVertex->shouldReceive('generateContent')->once()->andReturn([
+            'success' => true, 'text' => 'تمام!', 'function_calls' => [], 'raw_parts' => [['text' => 'تمام!']],
+            'tokens_in' => 10, 'tokens_out' => 5, 'model_used' => 'gemini-2.5-flash', 'latency_ms' => 50, 'error' => null,
+        ]);
+        $this->app->instance(VertexAiService::class, $mockVertex);
+        $this->bindTenant($this->tenantA);
+        $msgRes = $this->actingAs($this->merchantA)
+            ->postJson($this->merchantUrl($this->tenantA, '/admin/ai-assistant/message'), ['message' => 'مرحبا'])
+            ->assertOk();
+        $this->assertSame(QolGazarService::VERSION, $msgRes->json('version'));
+        $this->assertContains($updExact['action_log']->id, $msgRes->json('superseded_action_ids'));
+        $this->assertSame('cancelled', $updExact['action_log']->fresh()->status);
+        $this->assertSame('cancelled', $updColloq['action_log']->fresh()->status);
+    }
 }

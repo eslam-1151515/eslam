@@ -72,8 +72,10 @@ class StorefrontController extends Controller
         $html = str_ireplace('<html lang="ar">', '<html lang="' . $locale . '" dir="' . $dir . '">', $html);
         $html = str_ireplace('<html>', '<html lang="' . $locale . '" dir="' . $dir . '">', $html);
 
+        $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
+
         // Fetch settings for the current tenant
-        $storeName = Setting::get('store_name', 'Store');
+        $storeName = Setting::get('store_name') ?: ($tenant?->name ?: 'المتجر');
         $facebookPixelId = Setting::get('facebook_pixel_id', '');
         $tiktokPixelId = Setting::get('tiktok_pixel_id', '');
         $snapchatPixelId = Setting::get('snapchat_pixel_id', '');
@@ -107,7 +109,6 @@ class StorefrontController extends Controller
             return $items->first()->items ?? [];
         })->toArray();
 
-        $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
         $currencyService = app(\App\Services\CurrencyService::class);
         $activeCurrency = $currencyService->resolveActiveCurrency($request, $tenant);
         $baseCurrency = $currencyService->normalizeCurrency($tenant?->base_currency);
@@ -139,6 +140,8 @@ class StorefrontController extends Controller
             'vat_enabled' => (bool) ($tenant?->vat_enabled ?? false),
             'vat_rate' => (float) ($tenant?->vat_rate ?? 15.00),
             'country_code' => $tenant?->country_code ?? 'EG',
+            'show_fake_visitors' => (string) Setting::get('show_fake_visitors', '0') === '1',
+            'show_countdown_timer' => (string) Setting::get('show_countdown_timer', '0') === '1',
         ];
 
         // Prepare head scripts to inject
@@ -756,9 +759,7 @@ s0.parentNode.insertBefore(s1,s0);
 
             if ($product) {
                 // Structured Data (JSON-LD) for Product Schema
-                $imageUrl = $product->main_image_path 
-                    ? asset('storage/' . $product->main_image_path) 
-                    : ($product->image_url ?: 'https://dummyimage.com/600x400/e5e7eb/9ca3af.png&text=No+Image');
+                $imageUrl = $product->image_display_url ?: asset('images/logo.png');
                 
                 $description = Str::limit(strip_tags($product->description), 160);
                 
@@ -1637,6 +1638,8 @@ HTML;
             );
         }
 
+        $html = str_replace(['<span>Powered by</span>', '>Order Saif<'], ['<span>مشغل بواسطة</span>', '>أوردر سيف<'], $html);
+
         return response($html)->header('Content-Type', 'text/html');
     }
 
@@ -1733,7 +1736,6 @@ HTML;
      */
     public function switchCurrency(Request $request, ?string $code = null)
     {
-        $tenant = $request->attributes->get('tenant') ?? (app()->bound(\App\Models\Tenant::class) ? app(\App\Models\Tenant::class) : null);
         $currencyService = app(\App\Services\CurrencyService::class);
         $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
 

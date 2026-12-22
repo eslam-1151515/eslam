@@ -293,6 +293,38 @@ function FormattedMessageText({ text }) {
     );
 }
 
+const ACTION_TYPE_LABELS = {
+    create_product: 'إضافة منتج جديد',
+    update_product: 'تعديل منتج',
+    bulk_update_products: 'تعديل جماعي للمنتجات',
+    delete_product: 'حذف منتج',
+    create_main_category: 'إضافة قسم رئيسي',
+    update_main_category: 'تعديل قسم رئيسي',
+    delete_main_category: 'حذف قسم رئيسي',
+    create_category: 'إضافة تصنيف فرعي',
+    update_category: 'تعديل تصنيف فرعي',
+    delete_category: 'حذف تصنيف فرعي',
+    update_order_status: 'تحديث حالة طلب',
+    create_shipping_governorate: 'إضافة منطقة/محافظة شحن',
+    update_shipping_governorate: 'تعديل سعر شحن',
+    bulk_update_shipping_governorates: 'تعديل جماعي لأسعار الشحن',
+    delete_shipping_governorate: 'حذف منطقة/محافظة شحن',
+    create_coupon: 'إنشاء كوبون خصم',
+    update_coupon: 'تعديل كوبون خصم',
+    delete_coupon: 'حذف كوبون خصم',
+    create_banner: 'إضافة بانر',
+    update_banner: 'تعديل بانر',
+    delete_banner: 'حذف بانر',
+    update_store_settings: 'تحديث إعدادات المتجر',
+    update_store_cover: 'تحديث الكفر/البانر الرئيسي',
+    delete_store_logo: 'حذف لوجو المتجر',
+    update_store_theme: 'تحديث مظهر المتجر',
+    revert_store_theme: 'التراجع عن تعديل المظهر',
+    upsert_conversion_api_pixel: 'ربط بيكسل تتبع (CAPI)',
+    delete_conversion_api_pixel: 'حذف بيكسل تتبع (CAPI)',
+    submit_wallet_deposit: 'تقديم طلب شحن/اشتراك',
+};
+
 const MIN_TEXTAREA_HEIGHT = 42;
 const MAX_TEXTAREA_HEIGHT = 98;
 
@@ -301,6 +333,7 @@ export default function MerchantAiAssistant() {
     const sharedWhatsappUrl = props?.supportWhatsappUrl || '';
 
     const [isOpen, setIsOpen] = useState(false);
+    const [botVersion, setBotVersion] = useState('v1.1.0');
     const [hasButtonWaved, setHasButtonWaved] = useState(false);
     const [hasLoadedState, setHasLoadedState] = useState(false);
     const [isLoadingState, setIsLoadingState] = useState(false);
@@ -402,6 +435,7 @@ export default function MerchantAiAssistant() {
 
     const applyStatePayload = (data) => {
         if (!data) return;
+        if (data.version) setBotVersion(data.version);
         const conv = data.conversation || null;
         setConversationId(conv?.id ?? data.conversation_id ?? null);
         setMessages(Array.isArray(data.messages) ? data.messages : Array.isArray(conv?.messages) ? conv.messages : []);
@@ -762,11 +796,25 @@ export default function MerchantAiAssistant() {
             });
             const { data } = response;
 
+            if (data.version) setBotVersion(data.version);
             if (data.conversation_id) setConversationId(data.conversation_id);
             if (data.limits) setLimits((prev) => ({ ...prev, ...data.limits }));
 
+            const supersededIds = Array.isArray(data.superseded_action_ids) ? data.superseded_action_ids : [];
             setMessages((prev) => {
-                const next = prev.filter((m) => m.id !== tempUserMsg.id);
+                const cleanedPrev = supersededIds.length > 0
+                    ? prev.map((msg) => {
+                        const list = msg.actions || msg.action_logs;
+                        if (!Array.isArray(list)) return msg;
+                        const nextActions = list.map((act) =>
+                            supersededIds.includes(act.id) && act.status === 'pending_confirmation'
+                                ? { ...act, status: 'cancelled' }
+                                : act
+                        );
+                        return { ...msg, actions: nextActions, action_logs: nextActions };
+                    })
+                    : prev;
+                const next = cleanedPrev.filter((m) => m.id !== tempUserMsg.id);
                 next.push(data.user_message || tempUserMsg);
                 if (data.assistant_message) next.push(data.assistant_message);
                 return next;
@@ -820,6 +868,11 @@ export default function MerchantAiAssistant() {
                 if (followUpMessage) updated.push(followUpMessage);
                 return updated;
             });
+
+            // Auto-refresh merchant dashboard lists immediately after executing a confirmed action (Bug 9)
+            if (decision === 'confirm' && updatedAction?.status === 'executed') {
+                router.reload({ preserveScroll: true });
+            }
         } catch (err) {
             setErrorBanner(sanitizeArabicError(err?.response?.data?.message, 'في ضغط مؤقت على الخادم، جرب تضغط الزر تاني بعد لحظات.'));
         } finally {
@@ -908,7 +961,7 @@ export default function MerchantAiAssistant() {
                                 <div className="flex items-center gap-2 min-w-0">
                                     <span className="font-extrabold text-sm text-white truncate">قول جزر</span>
                                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/30 text-white border border-emerald-200/50 shrink-0">
-                                        تجريبي
+                                        تجريبي • {botVersion}
                                     </span>
                                 </div>
                             </div>
@@ -1127,30 +1180,111 @@ export default function MerchantAiAssistant() {
                                                                             )}
                                                                             <div className="min-w-0 flex-1">
                                                                                 <p className="text-[11px] font-extrabold text-amber-800 mb-0.5">
-                                                                                    يتطلب تأكيدك قبل التنفيذ
+                                                                                    {ACTION_TYPE_LABELS[action.action_type] || 'إجراء ينتظر تأكيدك'} — يتطلب تأكيدك قبل التنفيذ
                                                                                 </p>
                                                                                 <p className="text-xs font-semibold text-amber-950 leading-snug whitespace-pre-line">
                                                                                     {action.summary}
                                                                                 </p>
                                                                             </div>
                                                                         </div>
+                                                                        {Array.isArray(action.preview_images) && action.preview_images.length > 1 && (
+                                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                                {action.preview_images.map((imgUrl, pi) => (
+                                                                                    <img
+                                                                                        key={pi}
+                                                                                        src={imgUrl}
+                                                                                        alt=""
+                                                                                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                                                                        className="w-10 h-10 rounded-lg object-cover border border-amber-300 bg-white"
+                                                                                    />
+                                                                                ))}
+                                                                            </div>
+                                                                        )}
                                                                         {(action.action_type === 'create_product' || action.action_type === 'update_product') && (() => {
-                                                                            const afterDesc = typeof action.after_data?.description === 'string' ? action.after_data.description.trim() : '';
-                                                                            const beforeDesc = typeof action.before_data?.description === 'string' ? action.before_data.description.trim() : '';
+                                                                            const after = action.after_data || {};
+                                                                            const before = action.before_data || {};
+                                                                            const currSym = after.currency_symbol || 'ج.م';
+                                                                            const afterDesc = typeof after.description === 'string' ? after.description.trim() : '';
+                                                                            const beforeDesc = typeof before.description === 'string' ? before.description.trim() : '';
                                                                             const showDesc = afterDesc && (action.action_type === 'create_product' || afterDesc !== beforeDesc);
 
-                                                                            const afterSizes = Array.isArray(action.after_data?.sizes) ? action.after_data.sizes : [];
-                                                                            const showSizes = afterSizes.length > 0 && (action.action_type === 'create_product' || JSON.stringify(afterSizes) !== JSON.stringify(action.before_data?.sizes || []));
+                                                                            const afterSizes = Array.isArray(after.sizes) ? after.sizes : [];
+                                                                            const showSizes = afterSizes.length > 0 && (action.action_type === 'create_product' || JSON.stringify(afterSizes) !== JSON.stringify(before.sizes || []));
 
-                                                                            if (!showDesc && !showSizes) return null;
+                                                                            const afterColors = Array.isArray(after.colors) ? after.colors.map(c => typeof c === 'string' ? c : (c?.name || '')).filter(Boolean) : [];
+                                                                            const showColors = afterColors.length > 0 && (action.action_type === 'create_product' || JSON.stringify(afterColors) !== JSON.stringify(before.colors || []));
+
+                                                                            const variantsStock = Array.isArray(after.variants_stock) ? after.variants_stock : [];
+                                                                            const priceTiers = Array.isArray(after.price_tiers) ? after.price_tiers : [];
+                                                                            const isUpdate = action.action_type === 'update_product';
+                                                                            const showPriceDiff = isUpdate && after.price !== undefined && Number(after.price) !== Number(before.price);
+                                                                            const showStockDiff = isUpdate && after.stock !== undefined && Number(after.stock) !== Number(before.stock);
+
+                                                                            if (!showDesc && !showSizes && !showColors && variantsStock.length === 0 && priceTiers.length === 0 && !showPriceDiff && !showStockDiff) return null;
 
                                                                             return (
                                                                                 <div className="bg-white/90 border border-amber-200 rounded-lg p-2 space-y-1.5 text-[11px] text-gray-800">
+                                                                                    {showPriceDiff && (
+                                                                                        <p><span className="font-extrabold text-amber-900">السعر: </span>{before.price} ← <strong>{after.price} {currSym}</strong></p>
+                                                                                    )}
+                                                                                    {showStockDiff && (
+                                                                                        <p><span className="font-extrabold text-amber-900">المخزون: </span>{before.stock} ← <strong>{after.stock}</strong></p>
+                                                                                    )}
                                                                                     {showSizes && (
                                                                                         <p className="leading-snug">
-                                                                                            <span className="font-extrabold text-amber-900">المقاسات/الأحجام: </span>
+                                                                                            <span className="font-extrabold text-amber-900">المقاسات: </span>
                                                                                             <span>{afterSizes.join('، ')}</span>
                                                                                         </p>
+                                                                                    )}
+                                                                                    {showColors && (
+                                                                                        <p className="leading-snug">
+                                                                                            <span className="font-extrabold text-amber-900">الألوان: </span>
+                                                                                            <span>{afterColors.join('، ')}</span>
+                                                                                        </p>
+                                                                                    )}
+                                                                                    {variantsStock.length > 0 && (
+                                                                                        <div>
+                                                                                            <p className="font-extrabold text-amber-900 mb-1">جدول التركيبات (إجمالي المخزون: {after.stock}):</p>
+                                                                                            <div className="max-h-32 overflow-y-auto border border-amber-100 rounded">
+                                                                                                <table className="w-full text-[10px] text-right">
+                                                                                                    <thead className="bg-amber-50 text-amber-900 font-bold">
+                                                                                                        <tr>
+                                                                                                            <th className="px-1.5 py-1">المقاس</th>
+                                                                                                            <th className="px-1.5 py-1">اللون</th>
+                                                                                                            <th className="px-1.5 py-1">السعر</th>
+                                                                                                            <th className="px-1.5 py-1">المخزون</th>
+                                                                                                        </tr>
+                                                                                                    </thead>
+                                                                                                    <tbody className="divide-y divide-amber-50">
+                                                                                                        {variantsStock.map((v, vi) => (
+                                                                                                            <tr key={vi}>
+                                                                                                                <td className="px-1.5 py-0.5">{v.size || '—'}</td>
+                                                                                                                <td className="px-1.5 py-0.5">{v.color || '—'}</td>
+                                                                                                                <td className="px-1.5 py-0.5 font-bold">{v.price ? `${v.price} ${currSym}` : '—'}</td>
+                                                                                                                <td className="px-1.5 py-0.5 font-bold">{v.qty ?? 0}</td>
+                                                                                                            </tr>
+                                                                                                        ))}
+                                                                                                    </tbody>
+                                                                                                </table>
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    )}
+                                                                                    {priceTiers.length > 0 && (
+                                                                                        <div>
+                                                                                            <p className="font-extrabold text-amber-900 mb-0.5">عروض الكميات:</p>
+                                                                                            <div className="space-y-0.5">
+                                                                                                {priceTiers.map((t, ti) => {
+                                                                                                    const minQ = Number(t.min_qty) || 1;
+                                                                                                    const tot = Number(t.price) || 0;
+                                                                                                    const unit = Math.round(tot / minQ);
+                                                                                                    return (
+                                                                                                        <p key={ti} className="text-[10px]">
+                                                                                                            • {minQ} قطع: <strong>{unit} {currSym}</strong> للقطعة (إجمالي {tot} {currSym})
+                                                                                                        </p>
+                                                                                                    );
+                                                                                                })}
+                                                                                            </div>
+                                                                                        </div>
                                                                                     )}
                                                                                     {showDesc && (
                                                                                         <div>
