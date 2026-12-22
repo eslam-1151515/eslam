@@ -95,6 +95,15 @@ export default function SuperAdminLayout({ children }) {
                 </svg>
             )
         },
+        {
+            href: '/sales-chat',
+            label: 'شات المبيعات الذكي 👩‍💼',
+            icon: (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2v4l-4-4H9a2 2 0 01-2-2v-1m-4-7h8a2 2 0 012 2v5a2 2 0 01-2 2H7l-4 4V6a2 2 0 012-2z" />
+                </svg>
+            )
+        },
     ];
 
     return (

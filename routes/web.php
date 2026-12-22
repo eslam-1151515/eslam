@@ -145,6 +145,13 @@ Route::domain('app.' . $baseDomain)->group(function () {
             Route::post('/settings', [App\Http\Controllers\SuperAdmin\AiAssistantMonitorController::class, 'updateSettings'])->name('settings');
         });
 
+        // Storefront AI Sales Chat Monitor & Anti-Spam Settings (Super Admin)
+        Route::prefix('sales-chat')->name('superadmin.sales-chat.')->group(function () {
+            Route::get('/', [App\Http\Controllers\SuperAdmin\SalesChatMonitorController::class, 'index'])->name('index');
+            Route::get('/conversations/{conversation}', [App\Http\Controllers\SuperAdmin\SalesChatMonitorController::class, 'show'])->name('show');
+            Route::post('/settings', [App\Http\Controllers\SuperAdmin\SalesChatMonitorController::class, 'updateSettings'])->name('settings');
+        });
+
         // Super Admin Profile & Admin Accounts Management
         Route::get('/profile', [App\Http\Controllers\SuperAdmin\ProfileController::class, 'index'])->name('superadmin.profile');
         Route::patch('/profile', [App\Http\Controllers\SuperAdmin\ProfileController::class, 'update'])->name('superadmin.profile.update');
@@ -428,6 +435,13 @@ Route::prefix('admin')->group(function () {
                 Route::post('/actions/{actionLog}/confirm', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'confirmAction'])->name('actions.confirm');
                 Route::post('/actions/{actionLog}/cancel', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'cancelAction'])->name('actions.cancel');
                 Route::post('/messages/{aiMessage}/rate', [\App\Http\Controllers\Merchant\AiAssistantController::class, 'rateMessage'])->name('messages.rate');
+            });
+
+            // Storefront AI Sales Chat settings & conversations (Merchant)
+            Route::prefix('sales-chat')->name('merchant.sales-chat.')->group(function () {
+                Route::get('/', [\App\Http\Controllers\Merchant\SalesChatController::class, 'index'])->name('index');
+                Route::get('/conversations/{conversation}', [\App\Http\Controllers\Merchant\SalesChatController::class, 'show'])->name('show');
+                Route::post('/settings', [\App\Http\Controllers\Merchant\SalesChatController::class, 'updateSettings'])->name('settings');
             });
         });
     });
@@ -877,6 +891,13 @@ Route::prefix('admin')->group(function () {
                 'homepage_latest_products_limit' => $latestProductsLimit,
             ];
             return response()->json(['data' => $data])->header('Access-Control-Allow-Origin', '*');
+        });
+
+        // ─── Storefront AI Sales Chat Public API ──────────────────────
+        Route::prefix('public-api/sales-chat')->group(function () {
+            Route::get('/init', [\App\Http\Controllers\StorefrontSalesChatController::class, 'init']);
+            Route::post('/message', [\App\Http\Controllers\StorefrontSalesChatController::class, 'message']);
+            Route::post('/reset', [\App\Http\Controllers\StorefrontSalesChatController::class, 'reset']);
         });
 
         // ─── Reviews API ───────────────────────────────────────────────

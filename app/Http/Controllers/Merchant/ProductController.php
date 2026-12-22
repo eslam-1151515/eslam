@@ -166,6 +166,15 @@ class ProductController extends Controller
                     ]);
                 }
             }
+        }
+
+        // تحديث وسوم الأكواد/الألوان لصور المعرض (اختياري لربط صور البائعة الذكية بالكود)
+        if ($request->has('gallery_labels') && is_array($request->gallery_labels)) {
+            foreach ($request->gallery_labels as $imgId => $label) {
+                ProductImage::where('product_id', $product->id)
+                    ->where('id', (int) $imgId)
+                    ->update(['variant_label' => trim((string) $label) !== '' ? mb_substr(trim((string) $label), 0, 120) : null]);
+            }
         } elseif ($request->has('existing_gallery') && is_array($request->existing_gallery)) {
             foreach ($request->existing_gallery as $gpath) {
                 if ($gpath) {
@@ -328,6 +337,15 @@ class ProductController extends Controller
                         'image_path' => $gpath,
                     ]);
                 }
+            }
+        }
+
+        // تحديث وسوم الأكواد/الألوان لصور المعرض (اختياري لربط صور البائعة الذكية بالكود)
+        if ($request->has('gallery_labels') && is_array($request->gallery_labels)) {
+            foreach ($request->gallery_labels as $imgId => $label) {
+                ProductImage::where('product_id', $product->id)
+                    ->where('id', (int) $imgId)
+                    ->update(['variant_label' => trim((string) $label) !== '' ? mb_substr(trim((string) $label), 0, 120) : null]);
             }
         }
 

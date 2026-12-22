@@ -90,6 +90,10 @@ export default function Edit({ product, categories, allProducts = [], currencyCo
         shipping_type: product.shipping_type || 'free',
         main_image: null,
         gallery: [],
+        gallery_labels: (product.images || []).reduce((acc, img) => {
+            acc[img.id] = img.variant_label || '';
+            return acc;
+        }, {}),
         sizes: parseJSON(product.sizes),
         colors: parseJSON(product.colors),
         custom_variants: parseJSON(product.custom_variants),
@@ -1023,17 +1027,26 @@ export default function Edit({ product, categories, allProducts = [], currencyCo
                         {product.images && product.images.length > 0 && (
                             <div className="space-y-2 pt-2 border-t border-gray-100">
                                 <h4 className="text-xs font-semibold text-gray-600">الصور الفرعية الحالية بالمعرض</h4>
-                                <div className="grid grid-cols-4 sm:grid-cols-6 gap-3">
+                                <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
                                     {product.images.map((img) => (
-                                        <div key={img.id} className="relative group aspect-square rounded-lg border border-gray-200 overflow-hidden bg-gray-50">
-                                            <img src={img.image_path ? (img.image_path.startsWith('/') || img.image_path.startsWith('http') ? img.image_path : `/storage/${img.image_path}`) : ''} alt="Gallery Image" className="w-full h-full object-cover" />
-                                            <button
-                                                type="button"
-                                                onClick={() => handleImageDelete(img.id)}
-                                                className="absolute inset-0 bg-red-600/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs font-bold"
-                                            >
-                                                حذف
-                                            </button>
+                                        <div key={img.id} className="space-y-1">
+                                            <div className="relative group aspect-square rounded-lg border border-gray-200 overflow-hidden bg-gray-50">
+                                                <img src={img.image_path ? (img.image_path.startsWith('/') || img.image_path.startsWith('http') ? img.image_path : `/storage/${img.image_path}`) : ''} alt="Gallery Image" className="w-full h-full object-cover" />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleImageDelete(img.id)}
+                                                    className="absolute inset-0 bg-red-600/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs font-bold"
+                                                >
+                                                    حذف
+                                                </button>
+                                            </div>
+                                            <input
+                                                type="text"
+                                                value={(data.gallery_labels && data.gallery_labels[img.id]) || ''}
+                                                onChange={(e) => setData('gallery_labels', { ...(data.gallery_labels || {}), [img.id]: e.target.value })}
+                                                placeholder="كود / لون (مثال: كود 21)"
+                                                className="w-full rounded-md border border-gray-200 px-1.5 py-1 text-[10px] text-gray-700 focus:border-rose-400 focus:ring-rose-400"
+                                            />
                                         </div>
                                     ))}
                                 </div>

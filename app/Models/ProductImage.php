@@ -9,6 +9,7 @@ class ProductImage extends Model
     protected $fillable = [
         'product_id',
         'image_path',
+        'variant_label',
     ];
 
     public function product()

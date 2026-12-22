@@ -124,12 +124,30 @@
 * **الاختبارات والنشر الحي:**
   * مجموعة اختبارات شاملة في [`QolGazarAssistantTest.php`](file:///e:/programing/flutter%20project/ordersaif.com/tests/Feature/QolGazarAssistantTest.php) (9 اختبارات / 156 تحققاً — ناجحة بالكامل)، وتم النشر الحي والتحقق من اتصال Vertex AI على الإنتاج (`eslam-vps`، إصدار `20261222175013`).
 
+### 6. البائعة الذكية لمتاجر الزباين (Storefront AI Sales Chat — سارة / سعاد / زينب — تحديث 22 ديسمبر 2026):
+* **الهوية والأفاتار والأسماء:**
+  * أيقونة شات عائمة صغيرة على واجهة المتاجر وصفحات الهبوط تحتوي على 3 صور أفاتار 3D مضغوطة (~9KB للصورة): [`sara.jpg`](file:///e:/programing/flutter%20project/ordersaif.com/public/images/sales-avatars/sara.jpg)، [`soad.jpg`](file:///e:/programing/flutter%20project/ordersaif.com/public/images/sales-avatars/soad.jpg)، [`zeinab.jpg`](file:///e:/programing/flutter%20project/ordersaif.com/public/images/sales-avatars/zeinab.jpg).
+  * تدوير تلقائي لـ 3 أسماء (**سارة / سعاد / زينب**) مع تثبيت الاسم والأفاتار لكل زائر طوال جلسته، وإمكانية تعديل الأسماء من لوحة التاجر.
+* **قاعدة اللهجة الإجبارية حسب العملة:**
+  * عبر [`StorefrontSalesDialectResolver.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/StorefrontSalesDialectResolver.php): إذا كانت العملة الأساسية للمتجر **ريال سعودي (`SAR`)** تتحدث **باللهجة السعودية فقط** (وتتحقق من رقم جوال سعودي `05XXXXXXXX` باسم «المنطقة»)، وإذا كانت **جنيه مصري (`EGP`)** تتحدث **باللهجة المصرية فقط** (وتتحقق من رقم موبايل مصري `01XXXXXXXXX` باسم «المحافظة»).
+* **طبقات مكافحة السبام وتضييع الوقت (قبل استدعاء Vertex AI):**
+  * عبر [`StorefrontSalesAiService.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/StorefrontSalesAiService.php): رفض الرسائل العشوائية/الحروف المكررة/الرموز فقط/أطول من 500 حرف/تكرار نفس الرسالة 3 مرات، وفحص `BlacklistRecord`، وتطبيق حدود قابلة للتعديل من السوبر أدمن (**6 رسائل/دقيقة** للزائر، **25 رسالة/جلسة**، **40 رسالة/يوم لكل IP**، **300 رسالة/يوم للمتجر**).
+* **الأدوات والقدرات (معزولة بـ `tenant_id` لكل متجر):**
+  * عبر [`StorefrontSalesToolExecutor.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/StorefrontSalesToolExecutor.php): استعراض الأقسام، البحث في المنتجات، تفاصيل المنتج الكاملة (`sizes`, `colors`, `custom_variants`, `variants_stock`, `price_tiers`)، إرسال صور المنتج أو صورة الكود المحدد عبر عمود `product_images.variant_label`، اقتراح منتجات إضافية (Upsell/Cross-sell)، الإضافة والتعديل في سلة المتجر الحقيقية (`BirdCart`)، حساب الفاتورة والشحن والكوبون من السيرفر، **تنفيذ الأوردر بعد تأكيد سعر الشحن والإجمالي صراحةً** مع خصم مخزون المتغير ومنع التكرار خلال 60 ثانية وتسجيل `[طلب عبر الشات الذكي - اسم البائعة]` وتفعيل الواتساب التلقائي وCAPI وكاشير، بالإضافة إلى تتبع طلب سابق.
+* **قاعدة البيانات والكنترولرز والواجهات:**
+  * مايجريشن [`2026_12_22_210000_create_storefront_sales_chat_tables.php`](file:///e:/programing/flutter%20project/ordersaif.com/database/migrations/2026_12_22_210000_create_storefront_sales_chat_tables.php) لجدولي `storefront_ai_conversations` و`storefront_ai_messages` وعمود `variant_label` في `product_images` وموديلات [`StorefrontAiConversation.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Models/StorefrontAiConversation.php) و[`StorefrontAiMessage.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Models/StorefrontAiMessage.php).
+  * الكنترولرز والمسارات: [`StorefrontSalesChatController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/StorefrontSalesChatController.php) (`/public-api/sales-chat/*`)، [`Merchant/SalesChatController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/Merchant/SalesChatController.php) (`/admin/sales-chat/*`)، [`SuperAdmin/SalesChatMonitorController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/SuperAdmin/SalesChatMonitorController.php) (`app.ordersaif.com/sales-chat/*`).
+  * ودجت الواجهة: [`sales-chat.css`](file:///e:/programing/flutter%20project/ordersaif.com/public/shop/sales-chat.css) و[`sales-chat.js`](file:///e:/programing/flutter%20project/ordersaif.com/public/shop/sales-chat.js) محقونة تلقائياً في الثيمات الـ 5 عبر [`StorefrontController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/StorefrontController.php) (ما عدا `order-success.html`) وفي [`landing.blade.php`](file:///e:/programing/flutter%20project/ordersaif.com/resources/views/shop/landing.blade.php).
+  * صفحات React/Inertia: [`Merchant/SalesChat/Index.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Pages/Merchant/SalesChat/Index.jsx) («البائعة الذكية 👩‍💼»)، [`SuperAdmin/SalesChat/Index.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Pages/SuperAdmin/SalesChat/Index.jsx) («شات المبيعات الذكي 👩‍💼»)، وحقل `gallery_labels` لربط صور المعرض بالأكواد في [`Edit.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Pages/Merchant/Products/Edit.jsx) و[`ProductController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/Merchant/ProductController.php).
+* **الاختبارات والبناء:**
+  * [`StorefrontSalesChatTest.php`](file:///e:/programing/flutter%20project/ordersaif.com/tests/Feature/StorefrontSalesChatTest.php): **6/6 اختبارات ناجحة (41 تحققاً)** + نجاح `QolGazarAssistantTest` (9/9 — 156 تحققاً) + نجاح `npm run build`.
+
 ---
 
 ## 6. نظام الرفع والتحديث الحي (Zero-Downtime Deployment)
 
 > [!IMPORTANT]
-> **قاعدة أساسية للتشغيل:** أي تعديلات أو إصلاحات برمجية يتم الانتهاء منها والتحقق من سلامتها، يتم رفعها فوراً بنظام **Zero-Downtime Deployment** على السيرفر الحي مباشرة عبر `git push origin main` ليعمل النشر التلقائي بدون أي توقف للمتاجر أو الزوار.
+> **قاعدة إلزامية دائمة للتشغيل:** أي تعديلات أو ميزات أو إصلاحات برمجية يتم الانتهاء منها والتحقق من سلامتها (فحص Syntax + الاختبارات + `npm run build`)، **يتم رفعها فوراً وتلقائياً بدون سؤال المستخدم** بنظام **Zero-Downtime Deployment** على السيرفر الحي مباشرة عبر `git push origin main` ليعمل النشر التلقائي (`zero_downtime_deploy.sh` شاملاً `php artisan migrate --force`) بدون أي توقف للمتاجر أو الزوار.
 
 يتم الرفع على السيرفر الحي أوتوماتيكياً بمجرد عمل `git push origin main`:
 

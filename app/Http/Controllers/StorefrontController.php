@@ -244,6 +244,14 @@ s0.parentNode.insertBefore(s1,s0);
             $bodyInjections[] = $whatsappWidgetHtml;
         }
 
+        // Storefront AI Sales Chat Widget (سارة / سعاد / زينب) — يعمل تلقائياً على كل الثيمات الـ 5
+        $salesChatGlobalEnabled = (string) Setting::getGlobal('sales_chat_global_enabled', '1') !== '0';
+        $salesChatTenantEnabled = (string) Setting::get('sales_chat_enabled', '1') !== '0';
+        if ($salesChatGlobalEnabled && $salesChatTenantEnabled && !in_array($page, ['order-success.html'], true)) {
+            $headInjections[] = '<link rel="stylesheet" href="/shop/sales-chat.css?v=20261222">';
+            $bodyInjections[] = '<script src="/shop/sales-chat.js?v=20261222" defer></script>';
+        }
+
         // Fetch Theme Customization settings
         $themeCustomizationJson = Setting::get('theme_customization');
         $themeCustomization = $themeCustomizationJson ? json_decode($themeCustomizationJson, true) : [];
