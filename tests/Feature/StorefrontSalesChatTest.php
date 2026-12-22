@@ -745,4 +745,90 @@ class StorefrontSalesChatTest extends TestCase
         $this->assertCount(2, $autoRes['result']['products']);
         $this->assertSame(40, $autoRes['result']['products'][0]['discount_percent']);
     }
+
+    public function test_search_products_bestsellers_returns_top_3_by_real_orders_and_ignores_cancelled(): void
+    {
+        $tenant = $this->makeTenant('best-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'طرح',
+            'name_ar' => 'طرح',
+        ]);
+
+        $products = [];
+        for ($i = 1; $i <= 5; $i++) {
+            $products[$i] = Product::withoutGlobalScopes()->create([
+                'tenant_id' => $tenant->id,
+                'category_id' => $cat->id,
+                'name' => "منتج رقم {$i}",
+                'price' => 200,
+                'price_after' => 200,
+                'stock' => 50,
+            ]);
+        }
+
+        // طلب مؤكد: منتج 3 باع 12 قطعة، منتج 1 باع 7 قطع، منتج 5 باع 4 قطع، منتج 2 باع قطعة واحدة
+        Order::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'reference_number' => 'BEST-1001',
+            'customer_name' => 'عميلة اختبار',
+            'customer_phone' => '01011112222',
+            'customer_address' => 'القاهرة - مدينة نصر',
+            'governorate' => 'القاهرة',
+            'subtotal' => 4800,
+            'shipping_cost' => 50,
+            'total' => 4850,
+            'status' => 'confirmed',
+            'payment_method' => 'cod',
+            'items' => [
+                ['id' => $products[3]->id, 'name' => 'منتج رقم 3', 'quantity' => 12, 'price' => 200],
+                ['id' => $products[1]->id, 'name' => 'منتج رقم 1', 'quantity' => 7, 'price' => 200],
+                ['id' => $products[5]->id, 'name' => 'منتج رقم 5', 'quantity' => 4, 'price' => 200],
+                ['id' => $products[2]->id, 'name' => 'منتج رقم 2', 'quantity' => 1, 'price' => 200],
+            ],
+        ]);
+
+        // طلب ملغي على منتج 4 بكمية ضخمة (يجب تجاهله تماماً)
+        Order::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'reference_number' => 'BEST-1002',
+            'customer_name' => 'طلب ملغي',
+            'customer_phone' => '01033334444',
+            'customer_address' => 'الجيزة',
+            'governorate' => 'الجيزة',
+            'subtotal' => 10000,
+            'shipping_cost' => 50,
+            'total' => 10050,
+            'status' => 'cancelled',
+            'payment_method' => 'cod',
+            'items' => [
+                ['id' => $products[4]->id, 'name' => 'منتج رقم 4', 'quantity' => 50, 'price' => 200],
+            ],
+        ]);
+
+        $executor = new StorefrontSalesToolExecutor();
+
+        $res = $executor->execute($tenant, 'search_products', [
+            'sort_by' => 'bestsellers',
+            'limit' => 8,
+        ]);
+
+        $this->assertTrue($res['result']['ok']);
+        $this->assertTrue($res['result']['bestsellers_mode']);
+        $this->assertSame('real_orders', $res['result']['bestseller_source']);
+        $this->assertCount(3, $res['result']['products']);
+        $this->assertSame($products[3]->id, $res['result']['products'][0]['id']);
+        $this->assertSame(1, $res['result']['products'][0]['bestseller_rank']);
+        $this->assertTrue($res['result']['products'][0]['is_bestseller']);
+        $this->assertSame(12, $res['result']['products'][0]['sold_units']);
+        $this->assertSame($products[1]->id, $res['result']['products'][1]['id']);
+        $this->assertSame($products[5]->id, $res['result']['products'][2]['id']);
+
+        // اختبار الكشف التلقائي عند كتابة زر "✨ الأكثر مبيعاً عندكم"
+        $autoRes = $executor->execute($tenant, 'search_products', [
+            'query' => '✨ الأكثر مبيعاً عندكم',
+        ]);
+        $this->assertCount(3, $autoRes['result']['products']);
+        $this->assertSame($products[3]->id, $autoRes['result']['products'][0]['id']);
+    }
 }

@@ -173,9 +173,12 @@
         var discountBadge = (p.discount_percent && p.discount_percent > 0)
           ? '<span class="os-sc-discount-badge">خصم ' + escapeHtml(p.discount_percent) + '%</span>'
           : '';
+        var bestsellerBadge = p.is_bestseller
+          ? '<span class="os-sc-bestseller-badge">⭐ الأكثر طلباً</span>'
+          : '';
         var priceBefore = p.price_before && p.price_before > p.price ? '<s>' + escapeHtml(p.price_before) + '</s>' : '';
         html += '<div class="os-sc-product-card">' +
-          '<div class="os-sc-product-img-wrap">' + img + discountBadge + '</div>' +
+          '<div class="os-sc-product-img-wrap">' + img + discountBadge + bestsellerBadge + '</div>' +
           '<div class="os-sc-product-body">' +
           '<div class="os-sc-product-name">' + escapeHtml(p.name) + '</div>' +
           '<div class="os-sc-product-price">' + priceBefore + escapeHtml(p.price) + ' ' + escapeHtml(p.currency_symbol || '') + '</div>' +

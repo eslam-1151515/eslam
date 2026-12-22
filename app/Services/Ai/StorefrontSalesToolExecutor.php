@@ -45,7 +45,8 @@ class StorefrontSalesToolExecutor
                         'category_id' => ['type' => 'integer', 'description' => 'فلتر اختياري برقم القسم'],
                         'max_price' => ['type' => 'number', 'description' => 'حد أقصى اختياري للسعر'],
                         'only_offers' => ['type' => 'boolean', 'description' => 'true لعرض المنتجات التي عليها خصم أو عروض كميات فقط مرتبة بأعلى نسبة خصم'],
-                        'limit' => ['type' => 'integer', 'description' => 'عدد النتائج (افتراضي 6، بحد أقصى 8)'],
+                        'sort_by' => ['type' => 'string', 'enum' => ['default', 'bestsellers', 'discount'], 'description' => 'استخدمي bestsellers عند طلب الأكثر مبيعاً/طلباً لعرض أفضل 1 إلى 3 منتجات فقط، و discount للعروض'],
+                        'limit' => ['type' => 'integer', 'description' => 'عدد النتائج (افتراضي 6، بحد أقصى 8، وفي bestsellers بحد أقصى 3)'],
                     ],
                 ],
             ],
@@ -337,20 +338,86 @@ class StorefrontSalesToolExecutor
         });
     }
 
+    /**
+     * حساب إحصائيات المبيعات الحقيقية للمتجر (آخر 500 طلب غير ملغي/مرتجع) لاستخراج الأكثر مبيعاً.
+     *
+     * @return array<int, array{units: int, orders: int}>
+     */
+    private function getBestSellerStats(Tenant $tenant): array
+    {
+        $cacheKey = "sf_sales_bestsellers_{$tenant->id}";
+
+        return Cache::remember($cacheKey, 600, function () use ($tenant) {
+            $stats = [];
+            $orders = Order::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->whereNotIn('status', ['cancelled', 'returned'])
+                ->orderByDesc('id')
+                ->limit(500)
+                ->get(['items']);
+
+            foreach ($orders as $order) {
+                $items = is_array($order->items) ? $order->items : (json_decode((string) $order->items, true) ?: []);
+                $seenInOrder = [];
+                foreach ($items as $it) {
+                    if (!is_array($it)) {
+                        continue;
+                    }
+                    $pid = (int) ($it['id'] ?? $it['product_id'] ?? 0);
+                    if ($pid <= 0) {
+                        continue;
+                    }
+                    $qty = max(1, (int) ($it['quantity'] ?? $it['qty'] ?? 1));
+                    if (!isset($stats[$pid])) {
+                        $stats[$pid] = ['units' => 0, 'orders' => 0];
+                    }
+                    $stats[$pid]['units'] += $qty;
+                    if (!isset($seenInOrder[$pid])) {
+                        $stats[$pid]['orders'] += 1;
+                        $seenInOrder[$pid] = true;
+                    }
+                }
+            }
+
+            uasort($stats, fn ($a, $b) => $b['units'] <=> $a['units']);
+
+            return $stats;
+        });
+    }
+
     private function searchProducts(Tenant $tenant, array $args): array
     {
         $query = trim((string) ($args['query'] ?? ''));
         $categoryId = isset($args['category_id']) ? (int) $args['category_id'] : null;
         $maxPrice = isset($args['max_price']) && (float) $args['max_price'] > 0 ? (float) $args['max_price'] : null;
         $onlyOffers = !empty($args['only_offers']);
+        $sortBy = (string) ($args['sort_by'] ?? 'default');
         $limit = min(8, max(1, (int) ($args['limit'] ?? 6)));
 
         $dialectMeta = StorefrontSalesDialectResolver::resolve($tenant);
         $currency = $dialectMeta['currency'];
 
-        // اكتشاف تلقائي لاستعلامات العروض والخصومات العامة
+        // اكتشاف تلقائي لاستعلامات الأكثر مبيعاً / الأكثر طلباً
         $normQ = $this->normalizeArabicSearch($query);
-        $isGenericOfferQuery = $normQ !== '' && preg_match('/^(?:🔥\s*)?(?:ايه|إيه|وش|وريني|شوف|عرض|اعرضلي|هات|فيه)?\s*(?:ال)?(?:عروض|خصم|خصومات|تخفيض|تخفيضات|اوفرز|offers)(?:\s+و\s*(?:ال)?(?:عروض|خصومات|تخفيضات))?(?:\s+(?:الموجوده|الحاليه|عندك|عندكم))?[\s؟?]*$/iu', $normQ) === 1;
+        $isBestsellerQuery = $normQ !== '' && (
+            str_contains($normQ, 'الاكثر مبيع')
+            || str_contains($normQ, 'اكثر مبيع')
+            || str_contains($normQ, 'الاكثر طلب')
+            || str_contains($normQ, 'اكثر طلب')
+            || str_contains($normQ, 'الترند')
+            || str_contains($normQ, 'الاشهر')
+            || str_contains($normQ, 'افضل المنتجات')
+            || str_contains($normQ, 'افضل منتج')
+        );
+        if ($isBestsellerQuery) {
+            $sortBy = 'bestsellers';
+            $query = '';
+        } elseif ($sortBy === 'discount') {
+            $onlyOffers = true;
+        }
+
+        // اكتشاف تلقائي لاستعلامات العروض والخصومات العامة
+        $isGenericOfferQuery = !$isBestsellerQuery && $normQ !== '' && preg_match('/^(?:🔥\s*)?(?:ايه|إيه|وش|وريني|شوف|عرض|اعرضلي|هات|فيه)?\s*(?:ال)?(?:عروض|خصم|خصومات|تخفيض|تخفيضات|اوفرز|offers)(?:\s+و\s*(?:ال)?(?:عروض|خصومات|تخفيضات))?(?:\s+(?:الموجوده|الحاليه|عندك|عندكم))?[\s؟?]*$/iu', $normQ) === 1;
         if ($isGenericOfferQuery) {
             $onlyOffers = true;
             $query = '';
@@ -368,6 +435,68 @@ class StorefrontSalesToolExecutor
             ->orderByDesc('id')
             ->limit(120)
             ->get();
+
+        // وضع «الأكثر مبيعاً»: عرض أفضل 1 إلى 3 منتجات فقط بناءً على الطلبات الحقيقية
+        if ($sortBy === 'bestsellers') {
+            $bestLimit = min(3, max(1, (int) ($args['limit'] ?? 3)));
+            $stats = $this->getBestSellerStats($tenant);
+            $availableProducts = $allProducts->filter(function (Product $p) use ($maxPrice, $currency, $tenant) {
+                if ((int) $p->stock <= 0) {
+                    return false;
+                }
+                if ($maxPrice !== null && $this->resolveBasePrice($p, $currency, $tenant) > $maxPrice) {
+                    return false;
+                }
+
+                return true;
+            });
+
+            $bestsellerSource = 'real_orders';
+            $picked = $availableProducts
+                ->filter(fn (Product $p) => ($stats[$p->id]['units'] ?? 0) > 0)
+                ->sortByDesc(fn (Product $p) => $stats[$p->id]['units'] ?? 0)
+                ->take($bestLimit)
+                ->values();
+
+            if ($picked->isEmpty()) {
+                $bestsellerSource = 'featured_fallback';
+                $picked = $availableProducts
+                    ->sortByDesc(function (Product $p) use ($currency, $tenant) {
+                        $price = $this->resolveBasePrice($p, $currency, $tenant);
+                        $priceBefore = $this->resolveBasePrice($p, $currency, $tenant, 'price_before');
+
+                        return ($priceBefore > $price && $priceBefore > 0)
+                            ? (($priceBefore - $price) / $priceBefore) * 100
+                            : 0;
+                    })
+                    ->take($bestLimit)
+                    ->values();
+            }
+
+            $formatted = [];
+            foreach ($picked as $idx => $prod) {
+                $card = $this->formatProductCard($prod, $tenant, $dialectMeta);
+                $card['is_bestseller'] = true;
+                $card['bestseller_rank'] = $idx + 1;
+                $card['sold_units'] = (int) ($stats[$prod->id]['units'] ?? 0);
+                $formatted[] = $card;
+            }
+
+            return [
+                'result' => [
+                    'ok' => true,
+                    'count' => count($formatted),
+                    'currency' => $currency,
+                    'bestsellers_mode' => true,
+                    'bestseller_source' => $bestsellerSource,
+                    'products' => $formatted,
+                    'note' => 'هذه هي أفضل 1-3 منتجات الأكثر طلباً ومبيعاً في المتجر. وضّحي للعميلة في وصفك أن هذه المنتجات هي الأكثر طلباً ومبيعاً عندنا واذكري أبرز مميزاتها وسعرها.',
+                ],
+                'ui' => [
+                    'products' => $formatted,
+                ],
+            ];
+        }
 
         $terms = $query !== '' ? $this->extractArabicSearchTerms($query) : [];
 
