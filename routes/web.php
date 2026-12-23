@@ -593,6 +593,13 @@ Route::prefix('admin')->group(function () {
                 $cat = $p->category;
                 $catName = $cat ? ($cat->name_ar ?: ($cat->name ?: $cat->name_en)) : null;
                 $priceAfter = (float) ($p->price_after ?? $p->price);
+                $variantsRaw = is_string($p->variants_stock) ? (json_decode($p->variants_stock, true) ?: []) : ($p->variants_stock ?: []);
+                $vPrices = array_values(array_filter(array_map(fn ($v) => is_array($v) ? (float) ($v['price'] ?? 0) : 0, $variantsRaw), fn ($x) => $x > 0));
+                $priceIsFrom = false;
+                if (!empty($vPrices)) {
+                    $priceAfter = min($vPrices);
+                    $priceIsFrom = min($vPrices) !== max($vPrices);
+                }
                 $priceBefore = (float) ($p->price_before ?? 0);
                 $img = $p->image_url ?: $p->main_image_path;
                 if (!$img && $p->relationLoaded('images') && $p->images->isNotEmpty()) {
@@ -610,6 +617,7 @@ Route::prefix('admin')->group(function () {
                     'description' => $p->description,
                     'price_before' => $priceBefore > $priceAfter ? $priceBefore : null,
                     'price_after' => $priceAfter,
+                    'price_is_from' => $priceIsFrom,
                     'currency_prices' => $p->currency_prices ?? [],
                     'stock' => $p->stock,
                     'category_id' => $p->category_id,
@@ -692,6 +700,36 @@ Route::prefix('admin')->group(function () {
             $mainImgUrl = $formatImg($mainImgRaw) ?: ($allImages[0] ?? null);
             $images = array_values(array_filter($allImages, fn($u) => $u !== $mainImgUrl));
             $priceAfter = (float) ($p->price_after ?? $p->price);
+            $variantsRawSingle = is_string($p->variants_stock) ? (json_decode($p->variants_stock, true) ?: []) : ($p->variants_stock ?: []);
+            $vPricesSingle = array_values(array_filter(array_map(fn ($v) => is_array($v) ? (float) ($v['price'] ?? 0) : 0, $variantsRawSingle), fn ($x) => $x > 0));
+            $priceIsFrom = false;
+            if (!empty($vPricesSingle)) {
+                $priceAfter = min($vPricesSingle);
+                $priceIsFrom = min($vPricesSingle) !== max($vPricesSingle);
+            }
+            $colorImageMap = [];
+            foreach ($p->images ?? [] as $imgRow) {
+                $lbl = trim((string) ($imgRow->variant_label ?? ''));
+                if ($lbl !== '' && !isset($colorImageMap[$lbl])) {
+                    $u = $formatImg($imgRow->image_path);
+                    if ($u) {
+                        $colorImageMap[$lbl] = $u;
+                    }
+                }
+            }
+            if (is_array($p->colors)) {
+                foreach ($p->colors as $cItem) {
+                    if (is_array($cItem) && !empty($cItem['name']) && (!empty($cItem['image']) || !empty($cItem['image_path']))) {
+                        $cLbl = trim((string) $cItem['name']);
+                        if ($cLbl !== '' && !isset($colorImageMap[$cLbl])) {
+                            $u = $formatImg((string) ($cItem['image'] ?? $cItem['image_path']));
+                            if ($u) {
+                                $colorImageMap[$cLbl] = $u;
+                            }
+                        }
+                    }
+                }
+            }
             $priceBefore = (float) ($p->price_before ?? 0);
 
             $data = [
@@ -700,6 +738,8 @@ Route::prefix('admin')->group(function () {
                 'description' => $p->description,
                 'price_before' => $priceBefore > $priceAfter ? $priceBefore : null,
                 'price_after' => $priceAfter,
+                'price_is_from' => $priceIsFrom,
+                'color_images' => (object) $colorImageMap,
                 'stock' => $p->stock,
                 'category_id' => $p->category_id,
                 'category' => $catName,

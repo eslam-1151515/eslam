@@ -520,6 +520,7 @@
     }
 
     function renderProductDetails(p) {
+      window.__refUnitDiff = 0;
       const imgs = [p.image_url, ...(p.images || [])].filter(Boolean);
       const price = window.BirdCart.formatPrice ? window.BirdCart.formatPrice(p.price_after, p.price_before) : '';
       const descList = (p.description || '').split(/\r?\n|\u2022|-/).map(s => s.trim()).filter(Boolean).map(s => `<li>${s}</li>`).join('');
@@ -546,7 +547,7 @@
               <span><strong id="fakeVisitorsCount" style="color: #111827; font-weight: 800; font-size: 0.95rem;">12</strong> شخص يشاهد هذا المنتج الآن</span>
             </div>
             <div class="price-block" style="text-align: right;">
-              <div class="price-now" id="mainPriceNow" style="text-align: right;">${BirdCart.formatEGP(p.price_after || 0)}</div>
+              <div class="price-now" id="mainPriceNow" style="text-align: right;">${p.price_is_from ? '<span style="font-size:.78rem;color:#64748b;font-weight:600;margin-left:6px;">يبدأ من</span>' : ''}${BirdCart.formatEGP(p.price_after || 0)}</div>
               <div class="price-row" id="mainPriceOld" style="justify-content: flex-start; gap: 8px;">
                 ${p.price_before && p.price_before > p.price_after ? `<span class='old'>${BirdCart.formatEGP(p.price_before)}</span> <span class='badge-discount'><span>خصم</span><span>-${Math.round( ( (p.price_before-(p.price_after||0)) / p.price_before) * 100)}%</span></span>` : ''}
               </div>
@@ -1212,6 +1213,20 @@
         }
       }
       
+      if (window.__refUnitDiff !== 0) {
+        window.__refUnitDiff = 0;
+        const bWrap = document.getElementById('bundlesContainer');
+        if (bWrap && window.currentProductData && typeof renderBundles === 'function') {
+          bWrap.innerHTML = renderBundles(window.currentProductData);
+          bWrap.querySelectorAll('.bundle-option').forEach(function(l) { l.style.borderColor = '#e5e7eb'; l.style.backgroundColor = 'transparent'; });
+          const restored = bWrap.querySelector('input[name="bundle_tier"][value="' + qty + '"]');
+          if (restored) {
+            restored.checked = true;
+            const lab = restored.closest('.bundle-option');
+            if (lab) { lab.style.borderColor = '#2563eb'; lab.style.backgroundColor = '#eff6ff'; }
+          }
+        }
+      }
       // Update stock indicator when quantity switches
       updateStockIndicator();
     };
@@ -1224,8 +1239,10 @@
       }
       if (!Array.isArray(tiers) || tiers.length === 0) return '';
       
-      const basePrice = p.price_after || p.price;
-      const basePriceBefore = p.price_before || basePrice;
+      const rawBase = Number(p.price_after || p.price || 0);
+      const refDiff = Number(window.__refUnitDiff) || 0;
+      const basePrice = rawBase + refDiff;
+      const basePriceBefore = (p.price_before ? Number(p.price_before) : rawBase) + refDiff;
 
       let html = `
         <div style="margin: 16px 0; width: 100%; box-sizing: border-box;">
@@ -1233,7 +1250,7 @@
           <div style="display: flex; flex-direction: column; gap: 8px; width: 100%;">
             <label class="bundle-option" style="border: 2px solid #2563eb; background: #eff6ff; padding: 10px 14px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; transition: all 0.2s; box-sizing: border-box; width: 100%;">
               <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto;">
-                <input type="radio" name="bundle_tier" value="1" data-price="${basePrice}" checked onchange="updateBundleSelection(this)" style="width: 18px; height: 18px; accent-color: #2563eb; flex-shrink: 0;">
+                <input type="radio" name="bundle_tier" value="1" data-price="${rawBase}" checked onchange="updateBundleSelection(this)" style="width: 18px; height: 18px; accent-color: #2563eb; flex-shrink: 0;">
                 <span style="font-weight: 700; font-size: 0.95rem; color: #111827; white-space: nowrap;">قطعة واحدة</span>
               </div>
               <div style="text-align: left; flex-shrink: 0;">
@@ -1246,7 +1263,8 @@
       tiers.forEach(t => {
         const minQty = Math.max(1, Number(t.min_qty) || 1);
         const rawTierPrice = Number(t.price) || 0;
-        const tierTotal = (minQty >= 2 && rawTierPrice > 0 && rawTierPrice < basePrice) ? (rawTierPrice * minQty) : rawTierPrice;
+        const tierTotalBase = (minQty >= 2 && rawTierPrice > 0 && rawTierPrice < rawBase) ? (rawTierPrice * minQty) : rawTierPrice;
+        const tierTotal = tierTotalBase + (refDiff * minQty);
         const unitPriceAfter = Math.round(tierTotal / minQty);
         const oldTotalPrice = basePriceBefore * minQty;
         const totalSavings = Math.max(0, oldTotalPrice - tierTotal);
@@ -1254,7 +1272,7 @@
         html += `
             <label class="bundle-option" style="border: 2px solid #e5e7eb; background: transparent; padding: 10px 14px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; transition: all 0.2s; box-sizing: border-box; width: 100%;">
               <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto;">
-                <input type="radio" name="bundle_tier" value="${minQty}" data-price="${tierTotal}" onchange="updateBundleSelection(this)" style="width: 18px; height: 18px; accent-color: #2563eb; flex-shrink: 0;">
+                <input type="radio" name="bundle_tier" value="${minQty}" data-price="${tierTotalBase}" onchange="updateBundleSelection(this)" style="width: 18px; height: 18px; accent-color: #2563eb; flex-shrink: 0;">
                 <div style="display: flex; flex-direction: column; min-width: 0;">
                   <span style="font-weight: 700; font-size: 0.95rem; color: #111827;">${minQty} قطع (${BirdCart.formatEGP(unitPriceAfter)} للقطعة)</span>
                   ${totalSavings > 0 ? `<span style="font-size: 0.8rem; color: #16a34a; font-weight: 700;">وفر ${BirdCart.formatEGP(totalSavings)}</span>` : ''}
@@ -1516,6 +1534,8 @@
       const sizeLabel = document.getElementById(`sizeSelectedLabel_${pieceIndex}`);
       const colorLabel = document.getElementById(`colorSelectedLabel_${pieceIndex}`);
       if (sizeLabel) { sizeLabel.textContent = selectedSize || ''; }
+      if (colorLabel) { colorLabel.textContent = selectedColor || ''; }
+      if (pieceIndex === 0 && typeof window.__applyVariantSelectionToPage === 'function') { try { window.__applyVariantSelectionToPage(selectedSize, selectedColor); } catch (e) {} }
       if (Array.isArray(customVariantsData)) {
         customVariantsData.forEach((cv, cvIdx) => {
           const cvLbl = document.getElementById(`cvSelectedLabel_${cvIdx}_${pieceIndex}`);
@@ -1526,6 +1546,47 @@
       // Update real-time price & stock indicator
       if (typeof window.updateStockIndicator === 'function') {
         window.updateStockIndicator();
+      }
+    };
+
+    window.__refUnitDiff = 0;
+    window.__applyVariantSelectionToPage = function(size, color) {
+      const p = window.currentProductData;
+      if (!p) return;
+      // 1) Swap main image to the selected color's image
+      const cmap = p.color_images || {};
+      const url = color ? cmap[color] : null;
+      const mainImg = document.getElementById('pMain');
+      if (url && mainImg && mainImg.getAttribute('src') !== url) {
+        mainImg.src = url;
+        document.querySelectorAll('.p-thumb').forEach(function(t) {
+          const im = t.querySelector('img');
+          t.classList.toggle('active', !!im && im.getAttribute('src') === url);
+        });
+        const lbImgEl = document.getElementById('lbImg');
+        if (lbImgEl) lbImgEl.src = url;
+      }
+      // 2) Re-base the quantity offers on the selected variant price
+      const base = Number(p.price_after || p.price || 0);
+      const m = (typeof window.findVariantMatch === 'function') ? window.findVariantMatch(p, 0) : null;
+      const diff = (m && Number(m.price) > 0) ? (Number(m.price) - base) : 0;
+      if (diff !== window.__refUnitDiff) {
+        window.__refUnitDiff = diff;
+        const wrap = document.getElementById('bundlesContainer');
+        if (wrap && typeof renderBundles === 'function') {
+          const checkedEl = document.querySelector('input[name="bundle_tier"]:checked');
+          const checked = checkedEl ? checkedEl.value : null;
+          wrap.innerHTML = renderBundles(p);
+          if (checked) {
+            const restored = wrap.querySelector('input[name="bundle_tier"][value="' + checked + '"]');
+            if (restored) {
+              restored.checked = true;
+              wrap.querySelectorAll('.bundle-option').forEach(function(l) { l.style.borderColor = '#e5e7eb'; l.style.backgroundColor = 'transparent'; });
+              const lab = restored.closest('.bundle-option');
+              if (lab) { lab.style.borderColor = '#2563eb'; lab.style.backgroundColor = '#eff6ff'; }
+            }
+          }
+        }
       }
     };
 
@@ -1622,7 +1683,9 @@
 
       const priceNowEl = document.getElementById('mainPriceNow');
       if (priceNowEl) {
-        priceNowEl.innerHTML = BirdCart.formatEGP(productTotal);
+        const firstMatch = (typeof window.findVariantMatch === 'function') ? window.findVariantMatch(p, 0) : null;
+        const showFromHint = p.price_is_from && finalQty === 1 && !firstMatch;
+        priceNowEl.innerHTML = (showFromHint ? '<span style="font-size:.78rem;color:#64748b;font-weight:600;margin-left:6px;">يبدأ من</span>' : '') + BirdCart.formatEGP(productTotal);
       }
 
       document.querySelectorAll('.p-btn-add, .p-btn-buy-now').forEach(btn => {

@@ -95,7 +95,7 @@ export default function Edit({ product, categories, allProducts = [], currencyCo
         _method: 'PUT',
         name: product.name || '',
         description: product.description || '',
-        price_before: product.price_before ? Math.round(Number(product.price_before)) : '',
+        price_before: Number(product.price_before) > 0 ? Math.round(Number(product.price_before)) : '',
         price_after: product.price_after ? Math.round(Number(product.price_after)) : '',
         stock: product.stock !== undefined ? product.stock : '',
         low_stock_threshold: product.low_stock_threshold !== undefined ? product.low_stock_threshold : '5',

@@ -333,7 +333,7 @@ export default function MerchantAiAssistant() {
     const sharedWhatsappUrl = props?.supportWhatsappUrl || '';
 
     const [isOpen, setIsOpen] = useState(false);
-    const [botVersion, setBotVersion] = useState('v1.1.0');
+    const [botVersion, setBotVersion] = useState('v1.2.0');
     const [hasButtonWaved, setHasButtonWaved] = useState(false);
     const [hasLoadedState, setHasLoadedState] = useState(false);
     const [isLoadingState, setIsLoadingState] = useState(false);
@@ -341,6 +341,7 @@ export default function MerchantAiAssistant() {
     const [isConfirming, setIsConfirming] = useState(false);
     const [actionBusyId, setActionBusyId] = useState(null);
     const [ratingBusyId, setRatingBusyId] = useState(null);
+    const [pendingAutoPrompt, setPendingAutoPrompt] = useState(null);
 
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
@@ -848,6 +849,7 @@ export default function MerchantAiAssistant() {
         setErrorBanner('');
         setActionBusyId(actionId);
         if (decision === 'confirm') setIsConfirming(true);
+        let nextPrompt = null;
 
         try {
             const { data } = await postWithSilentRetry(() =>
@@ -872,14 +874,29 @@ export default function MerchantAiAssistant() {
             // Auto-refresh merchant dashboard lists immediately after executing a confirmed action (Bug 9)
             if (decision === 'confirm' && updatedAction?.status === 'executed') {
                 router.reload({ preserveScroll: true });
+                if (data.next_step_prompt) {
+                    nextPrompt = data.next_step_prompt;
+                }
             }
         } catch (err) {
             setErrorBanner(sanitizeArabicError(err?.response?.data?.message, 'في ضغط مؤقت على الخادم، جرب تضغط الزر تاني بعد لحظات.'));
         } finally {
             setActionBusyId(null);
             setIsConfirming(false);
+            if (nextPrompt) {
+                // Queue next step of a compound request via state to avoid stale closure
+                setPendingAutoPrompt(nextPrompt);
+            }
         }
     };
+
+    useEffect(() => {
+        if (pendingAutoPrompt && !isSending && !isConfirming) {
+            const prompt = pendingAutoPrompt;
+            setPendingAutoPrompt(null);
+            handleSendMessage(prompt);
+        }
+    }, [pendingAutoPrompt, isSending, isConfirming]);
 
     const handleRateMessage = async (messageId, currentRating, newRating) => {
         if (!messageId || String(messageId).startsWith('temp-') || ratingBusyId) return;

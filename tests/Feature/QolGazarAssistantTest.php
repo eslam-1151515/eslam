@@ -375,16 +375,17 @@ class QolGazarAssistantTest extends TestCase
             'status' => 'active',
         ]);
 
-        // Conversion API hides raw access_token in logs
+        // Conversion API tokens are never accepted in chat (safe-routing to the settings page)
         $capiRes = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'upsert_conversion_api_pixel', [
             'platform' => 'meta',
             'pixel_id' => '123456789012345',
             'access_token' => 'EAAGSECRETTOKEN99999999',
             'also_save_store_pixel' => true,
         ]);
-        $this->assertStringNotContainsString('EAAGSECRETTOKEN99999999', json_encode($capiRes['action_log']->after_data));
-        $executor->executeConfirmedAction($this->tenantA, $capiRes['action_log']);
-        $this->assertDatabaseHas('conversion_api_pixels', ['tenant_id' => $this->tenantA->id, 'platform' => 'facebook', 'pixel_id' => '123456789012345']);
+        $this->assertArrayHasKey('error', $capiRes['result']);
+        $this->assertNull($capiRes['action_log']);
+        $this->assertStringNotContainsString('EAAGSECRETTOKEN99999999', json_encode($capiRes['result']));
+        $this->assertDatabaseMissing('conversion_api_pixels', ['tenant_id' => $this->tenantA->id, 'pixel_id' => '123456789012345']);
 
         // Auto-confirm rejects enable if wallet balance < 3
         $this->tenantA->update(['wallet_balance' => 1]);
@@ -817,5 +818,132 @@ class QolGazarAssistantTest extends TestCase
         $this->assertContains($updExact['action_log']->id, $msgRes->json('superseded_action_ids'));
         $this->assertSame('cancelled', $updExact['action_log']->fresh()->status);
         $this->assertSame('cancelled', $updColloq['action_log']->fresh()->status);
+    }
+
+    public function test_v120_duplicates_disambiguation_validation_compound_plan_and_leak_scrubbing(): void
+    {
+        $executor = app(QolGazarToolExecutor::class);
+        $service = app(QolGazarService::class);
+        $conv = AiConversation::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->merchantA->id,
+            'status' => 'active',
+        ]);
+        $cat = Category::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)->first();
+
+        // Two real duplicates: one with image + price_before, one without
+        $withImg = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id, 'category_id' => $cat->id,
+            'name' => 'تيشيرت مكرر 1222', 'price' => 460, 'price_after' => 460, 'price_before' => 600, 'stock' => 20,
+            'main_image_path' => "ai-uploads/{$this->tenantA->id}/dup.png",
+        ]);
+        $noImg = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id, 'category_id' => $cat->id,
+            'name' => 'تيشيرت مكرر 1222', 'price' => 460, 'price_after' => 460, 'stock' => 20,
+        ]);
+
+        // 3) Ambiguity returns a numbered list with real distinguishing features and no raw ids
+        $amb = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'update_product', [
+            'product_name' => 'تيشيرت مكرر 1222', 'price' => 999,
+        ]);
+        $this->assertNull($amb['action_log']);
+        $cands = $amb['result']['candidates'];
+        $this->assertCount(2, $cands);
+        $this->assertSame([1, 2], array_column($cands, 'choice_number'));
+        $this->assertArrayNotHasKey('product_id', $cands[0]);
+        $this->assertSame('بصورة', $cands[0]['image']);
+        $this->assertSame('من غير صورة', $cands[1]['image']);
+        $this->assertSame(600, $cands[0]['price_before']);
+
+        // Picking number 2 stages ONLY the second copy; changing the mind (999 -> 480) uses the last value
+        $pick = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'update_product', [
+            'product_name' => 'تيشيرت مكرر 1222', 'choice_number' => 2, 'price' => 480,
+        ]);
+        $this->assertTrue($pick['result']['pending_confirmation'] ?? false);
+        $executor->executeConfirmedAction($this->tenantA, $pick['action_log']);
+        $this->assertSame(480, (int) $noImg->fresh()->price);
+        $this->assertSame(460, (int) $withImg->fresh()->price);
+
+        // Distinguishing by has_image on delete
+        $del = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'delete_product', [
+            'product_name' => 'تيشيرت مكرر 1222', 'has_image' => true,
+        ]);
+        $this->assertTrue($del['result']['pending_confirmation'] ?? false);
+        $this->assertSame($withImg->id, (int) $del['action_log']->entity_id);
+
+        // 5) 150% coupon and price_before <= price are rejected (no card, no partial save)
+        $coupon = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'create_coupon', [
+            'code' => 'BIG150', 'type' => 'percentage', 'value' => 150,
+        ]);
+        $this->assertArrayHasKey('error', $coupon['result']);
+        $this->assertNull($coupon['action_log']);
+
+        $badBefore = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'update_product', [
+            'product_name' => 'تيشيرت مكرر 1222', 'choice_number' => 1, 'price' => 250, 'price_before' => 200,
+        ]);
+        $this->assertArrayHasKey('error', $badBefore['result']);
+        $this->assertNull($badBefore['action_log']);
+
+        // 10) Variant product without a base price takes the lowest combination price
+        $hoodie = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'create_product', [
+            'name' => 'هودي بلا سعر أساسي', 'category_id' => $cat->id,
+            'sizes' => ['M'], 'colors' => ['أحمر'],
+            'variants_stock' => [['size' => 'M', 'color' => 'أحمر', 'stock' => 5, 'price' => 700]],
+        ]);
+        $this->assertTrue($hoodie['result']['pending_confirmation'] ?? false);
+        $this->assertSame(700, (int) $hoodie['action_log']->payload['price']);
+
+        // 8) Conversion API tokens are refused in chat with a named safe page (Arabic)
+        $capi = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'upsert_conversion_api_pixel', [
+            'platform' => 'facebook', 'pixel_id' => '999888777666555',
+        ]);
+        $this->assertStringContainsString('/admin/conversion-api', $capi['result']['error']);
+        $this->assertStringNotContainsString('Access Token', $capi['result']['error']);
+
+        // 7) Compound plan: queued steps continue automatically after the current step is confirmed
+        $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'queue_next_steps', [
+            'steps' => ['أضف منتج س بسعر 300 داخل قسم ص', 'غيّر اللوجو بالصورة رقم 1'],
+        ]);
+        $first = $executor->executeTool($this->tenantA, $this->merchantA, $conv->id, null, 'create_category', ['name' => 'قسم مركب اختبار']);
+        $this->assertTrue($first['result']['pending_confirmation'] ?? false);
+        $res1 = $service->confirmAction($this->tenantA, $this->merchantA, $first['action_log']);
+        $this->assertStringStartsWith(QolGazarService::CONTINUE_MARKER, (string) $res1['next_step_prompt']);
+        $this->assertStringContainsString('أضف منتج س', $res1['next_step_prompt']);
+
+        // 4) Internal state notes and English Access Token never leak into the merchant-facing text
+        [$cleaned] = $service->extractNavLinks("تمام\n[حالة الإجراء السابق: (إضافة منتج جديد: «س») => ملغي ومنتهي الصلاحية — ممنوع إعادة تنفيذه أو إحياءه ❌]\nجاهز لطلبك.");
+        $this->assertStringNotContainsString('حالة الإجراء', $cleaned);
+        $this->assertStringNotContainsString('ممنوع إعادة تنفيذه', $cleaned);
+        $this->assertStringContainsString('جاهز لطلبك', $cleaned);
+
+        [$cleanedToken] = $service->extractNavLinks('اطلب Access Token');
+        $this->assertStringNotContainsString('Access Token', $cleanedToken);
+        $this->assertStringContainsString('رمز الوصول', $cleanedToken);
+
+        // 1/2) Public API: base price follows the lowest variant price and exposes color images
+        $this->bindTenant($this->tenantA);
+        $pv = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id, 'category_id' => $cat->id,
+            'name' => 'هودي واجهة', 'price' => 710, 'price_after' => 710, 'stock' => 28,
+            'sizes' => ['M', 'L'], 'colors' => ['أحمر', 'أسود'],
+            'variants_stock' => [
+                ['size' => 'M', 'color' => 'أحمر', 'qty' => 10, 'price' => 700],
+                ['size' => 'L', 'color' => 'أسود', 'qty' => 4, 'price' => 780],
+            ],
+        ]);
+        $pv->images()->create(['image_path' => 'ai-uploads/1/red.png', 'variant_label' => 'أحمر']);
+        $api = $this->getJson($this->merchantUrl($this->tenantA, "/public-api/products/{$pv->id}"))->assertOk();
+        $this->assertEquals(700, $api->json('data.price_after'));
+        $this->assertTrue((bool) $api->json('data.price_is_from'));
+        $this->assertStringContainsString('red.png', (string) $api->json('data.color_images.أحمر'));
+
+        // Legacy object colors also populate color_images map
+        $pvLegacy = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id, 'category_id' => $cat->id,
+            'name' => 'هودي قديم ألوان كائنات', 'price' => 710, 'price_after' => 710, 'stock' => 10,
+            'colors' => [['name' => 'أحمر', 'image' => 'ai-uploads/1/r.png']],
+        ]);
+        $apiLegacy = $this->getJson($this->merchantUrl($this->tenantA, "/public-api/products/{$pvLegacy->id}"))->assertOk();
+        $this->assertStringContainsString('r.png', (string) $apiLegacy->json('data.color_images.أحمر'));
     }
 }

@@ -119,7 +119,7 @@ class QolGazarToolExecutor
                     'type' => 'OBJECT',
                     'properties' => [
                         'name' => ['type' => 'STRING'],
-                        'price' => ['type' => 'INTEGER', 'description' => 'Actual selling price (integer > 0)'],
+                        'price' => ['type' => 'INTEGER', 'description' => 'Actual selling price (integer > 0). Optional if variants_stock provides prices for each combination (lowest variant price is used automatically).'],
                         'price_before' => ['type' => 'INTEGER', 'description' => 'Optional price before discount (0 or > price)'],
                         'stock' => ['type' => 'INTEGER', 'description' => 'Default 100'],
                         'low_stock_threshold' => ['type' => 'INTEGER'],
@@ -184,7 +184,7 @@ class QolGazarToolExecutor
                             ],
                         ],
                     ],
-                    'required' => ['name', 'price'],
+                    'required' => ['name'],
                 ],
             ],
             [
@@ -198,6 +198,11 @@ class QolGazarToolExecutor
                         'current_price' => ['type' => 'INTEGER', 'description' => 'Optional current price to distinguish duplicate products with same name'],
                         'current_stock' => ['type' => 'INTEGER', 'description' => 'Optional current stock to distinguish duplicate products with same name'],
                         'filter_category_name' => ['type' => 'STRING', 'description' => 'Optional category name to distinguish duplicate products'],
+                        'current_price_before' => ['type' => 'INTEGER', 'description' => 'Optional current price-before-discount to distinguish duplicates'],
+                        'has_image' => ['type' => 'BOOLEAN', 'description' => 'true = the copy that has an image, false = the copy without image'],
+                        'description_hint' => ['type' => 'STRING', 'description' => 'Optional text from the existing description to distinguish duplicates'],
+                        'pick' => ['type' => 'STRING', 'description' => 'newest or oldest, when merchant says the latest/oldest copy'],
+                        'choice_number' => ['type' => 'INTEGER', 'description' => 'The number the merchant picked from the numbered duplicates list (keep product_name identical to the earlier call)'],
                         'name' => ['type' => 'STRING'],
                         'price' => ['type' => 'INTEGER'],
                         'price_before' => ['type' => 'INTEGER'],
@@ -254,7 +259,23 @@ class QolGazarToolExecutor
                         'current_price' => ['type' => 'INTEGER'],
                         'current_stock' => ['type' => 'INTEGER'],
                         'filter_category_name' => ['type' => 'STRING'],
+                        'current_price_before' => ['type' => 'INTEGER'],
+                        'has_image' => ['type' => 'BOOLEAN'],
+                        'description_hint' => ['type' => 'STRING'],
+                        'pick' => ['type' => 'STRING', 'description' => 'newest or oldest'],
+                        'choice_number' => ['type' => 'INTEGER', 'description' => 'Number picked from the numbered duplicates list'],
                     ],
+                ],
+            ],
+            [
+                'name' => 'queue_next_steps',
+                'description' => 'COMPOUND REQUESTS ONLY: when the merchant asks for 2+ different operations in ONE message, FIRST call this tool with the remaining steps (everything AFTER the first step), each as a complete self-contained Arabic instruction including all its data (names, prices, category, and which attached image number to use, e.g. "أضف منتج اسمه X بسعر 300 داخل قسم Y بالصورة رقم 1"). Then stage ONLY the first step. The system will automatically continue with each next step after the merchant confirms the current one.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'steps' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                    ],
+                    'required' => ['steps'],
                 ],
             ],
             [
@@ -893,6 +914,7 @@ class QolGazarToolExecutor
             'list_api_keys' => ['result' => $this->listApiKeys($tenant), 'action_log' => null],
             'list_webhooks' => ['result' => $this->listWebhooks($tenant), 'action_log' => null],
             'list_landing_pages' => ['result' => $this->listLandingPages($tenant), 'action_log' => null],
+            'queue_next_steps' => ['result' => $this->queueNextSteps($conversationId, $args), 'action_log' => null],
 
             // Staged write tools (all require merchant confirmation button)
             'create_product' => $this->stageCreateProduct($tenant, $user, $conversationId, $messageId, $args),
@@ -1092,6 +1114,111 @@ class QolGazarToolExecutor
         }, $words);
 
         return trim(implode(' ', $stripped));
+    }
+
+    /**
+     * Narrow a list of same-name products using optional hints from the model/merchant.
+     * Candidates are ordered oldest-first so `choice_number` is stable between calls.
+     *
+     * @param  array<int, Product>  $matches
+     * @param  array<string, mixed>  $args
+     * @return array<int, Product>
+     */
+    private function narrowDuplicateProducts(Tenant $tenant, array $matches, array $args): array
+    {
+        usort($matches, fn (Product $a, Product $b) => $a->id <=> $b->id);
+        $filtered = $matches;
+
+        if (isset($args['choice_number']) && (int) $args['choice_number'] > 0) {
+            $idx = (int) $args['choice_number'] - 1;
+            if (isset($matches[$idx])) {
+                return [$matches[$idx]];
+            }
+        }
+
+        $apply = function (callable $fn) use (&$filtered): void {
+            $next = array_values(array_filter($filtered, $fn));
+            if (!empty($next)) {
+                $filtered = $next;
+            }
+        };
+
+        if (isset($args['current_price']) && (int) $args['current_price'] > 0) {
+            $cp = (int) $args['current_price'];
+            $apply(fn (Product $p) => (int) round((float) $p->price) === $cp);
+        }
+        if (isset($args['current_price_before']) && (int) $args['current_price_before'] > 0) {
+            $cpb = (int) $args['current_price_before'];
+            $apply(fn (Product $p) => (int) round((float) $p->price_before) === $cpb);
+        }
+        if (isset($args['current_stock'])) {
+            $cs = (int) $args['current_stock'];
+            $apply(fn (Product $p) => (int) $p->stock === $cs);
+        }
+        if (array_key_exists('has_image', $args) && $args['has_image'] !== null && $args['has_image'] !== '') {
+            $want = filter_var($args['has_image'], FILTER_VALIDATE_BOOLEAN);
+            $apply(fn (Product $p) => $this->productHasAnyImage($p) === $want);
+        }
+        if (!empty($args['description_hint'])) {
+            $hint = $this->normalizeArabicText((string) $args['description_hint']);
+            $apply(fn (Product $p) => $hint !== '' && str_contains($this->normalizeArabicText((string) $p->description), $hint));
+        }
+        if (!empty($args['filter_category_name'])) {
+            $fCat = $this->findMatchingCategory($tenant, null, (string) $args['filter_category_name']);
+            if ($fCat) {
+                $apply(fn (Product $p) => (int) $p->category_id === $fCat->id);
+            }
+        }
+        if (!empty($args['pick'])) {
+            $pick = strtolower(trim((string) $args['pick']));
+            if (in_array($pick, ['newest', 'latest', 'الأحدث', 'احدث', 'الاحدث'], true)) {
+                $filtered = [end($filtered)];
+            } elseif (in_array($pick, ['oldest', 'first', 'الأقدم', 'اقدم', 'الاقدم'], true)) {
+                $filtered = [reset($filtered)];
+            }
+        }
+        return $filtered;
+    }
+
+    private function productHasAnyImage(Product $p): bool
+    {
+        if (!empty($p->main_image_path)) {
+            return true;
+        }
+
+        return $p->images()->exists();
+    }
+
+    /**
+     * Numbered candidate list with real distinguishing features (no raw IDs shown to the merchant).
+     *
+     * @param  array<int, Product>  $matches
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildProductCandidateList(Tenant $tenant, array $matches): array
+    {
+        usort($matches, fn (Product $a, Product $b) => $a->id <=> $b->id);
+        $curr = $this->getCurrencyMeta($tenant);
+        $list = [];
+        foreach ($matches as $i => $p) {
+            $pb = (int) round((float) $p->price_before);
+            $price = (int) round((float) $p->price);
+            $desc = trim(preg_replace('/\s+/u', ' ', (string) $p->description) ?? '');
+            $list[] = [
+                'choice_number' => $i + 1,
+                'name' => $p->name,
+                'price' => $price,
+                'price_before' => $pb > $price ? $pb : 'غير محدد',
+                'currency' => $curr['symbol'],
+                'stock' => (int) $p->stock,
+                'category_name' => $p->category?->name_ar ?: $p->category?->name ?: 'بدون قسم',
+                'image' => $this->productHasAnyImage($p) ? 'بصورة' : 'من غير صورة',
+                'description' => $desc !== '' ? mb_substr($desc, 0, 60) : 'بدون وصف',
+                'added_at' => $p->created_at?->format('Y-m-d H:i'),
+            ];
+        }
+
+        return $list;
     }
 
     private function findMatchingProducts(Tenant $tenant, ?int $productId, ?string $query, int $limit = 25): array
@@ -2225,6 +2352,27 @@ class QolGazarToolExecutor
         return ['count' => count($hooks), 'webhooks' => $hooks];
     }
 
+    private function queueNextSteps(int $conversationId, array $args): array
+    {
+        $steps = [];
+        foreach ((array) ($args['steps'] ?? []) as $s) {
+            $s = trim((string) $s);
+            if ($s !== '') {
+                $steps[] = $s;
+            }
+        }
+        $steps = array_slice($steps, 0, 5);
+        if (empty($steps)) {
+            return ['error' => 'لا توجد خطوات متبقية لحفظها.'];
+        }
+        \Illuminate\Support\Facades\Cache::put('qolgazar:plan:' . $conversationId, $steps, now()->addHour());
+
+        return [
+            'queued' => count($steps),
+            'note' => 'تم حفظ الخطوات المتبقية داخلياً وستكمل تلقائياً بعد تأكيد التاجر للخطوة الحالية. اكتب للتاجر الخطة كاملة مرقمة بلغة بسيطة وجهّز بطاقة الخطوة الأولى الآن.',
+        ];
+    }
+
     private function listLandingPages(Tenant $tenant): array
     {
         $pages = LandingPage::withoutGlobalScopes()
@@ -2253,8 +2401,20 @@ class QolGazarToolExecutor
         $curr = $this->getCurrencyMeta($tenant);
         $name = trim((string) ($args['name'] ?? ''));
         $price = (int) round((float) ($args['price'] ?? 0));
+        if ($price <= 0 && is_array($args['variants_stock'] ?? null)) {
+            // Base price is display-only for variant products: take the lowest combination price
+            $variantPrices = [];
+            foreach ($args['variants_stock'] as $vr) {
+                if (is_array($vr) && isset($vr['price']) && (int) round((float) $vr['price']) > 0) {
+                    $variantPrices[] = (int) round((float) $vr['price']);
+                }
+            }
+            if (!empty($variantPrices)) {
+                $price = min($variantPrices);
+            }
+        }
         if ($name === '' || $price <= 0) {
-            return ['result' => ['error' => 'اسم المنتج وسعر البيع (رقم صحيح أكبر من صفر) مطلوبان.'], 'action_log' => null];
+            return ['result' => ['error' => 'اسم المنتج وسعر البيع (رقم صحيح أكبر من صفر) مطلوبان. لو المنتج له تركيبات بأسعار مختلفة يكفي سعر كل تركيبة.'], 'action_log' => null];
         }
 
         $priceBefore = null;
@@ -2507,31 +2667,7 @@ class QolGazarToolExecutor
         );
 
         if (count($matches) > 1 && empty($args['product_id'])) {
-            $filtered = $matches;
-            if (isset($args['current_price']) && (int) $args['current_price'] > 0) {
-                $cp = (int) $args['current_price'];
-                $byPrice = array_values(array_filter($filtered, fn (Product $p) => (int) round((float) $p->price) === $cp));
-                if (!empty($byPrice)) {
-                    $filtered = $byPrice;
-                }
-            }
-            if (isset($args['current_stock'])) {
-                $cs = (int) $args['current_stock'];
-                $byStock = array_values(array_filter($filtered, fn (Product $p) => (int) $p->stock === $cs));
-                if (!empty($byStock)) {
-                    $filtered = $byStock;
-                }
-            }
-            if (!empty($args['filter_category_name'])) {
-                $fCat = $this->findMatchingCategory($tenant, null, (string) $args['filter_category_name']);
-                if ($fCat) {
-                    $byCat = array_values(array_filter($filtered, fn (Product $p) => (int) $p->category_id === $fCat->id));
-                    if (!empty($byCat)) {
-                        $filtered = $byCat;
-                    }
-                }
-            }
-            $matches = $filtered;
+            $matches = $this->narrowDuplicateProducts($tenant, $matches, $args);
         }
 
         if (empty($matches)) {
@@ -2540,14 +2676,8 @@ class QolGazarToolExecutor
         if (empty($args['product_id']) && count($matches) > 1) {
             return [
                 'result' => [
-                    'error' => 'تم العثور على أكثر من منتج مطابق؛ اعرض للمستخدم المنتجات دي بالاسم والسعر والمخزون والقسم فقط واسأله أي واحد يقصده (ممنوع طلب ID من المستخدم أبداً).',
-                    'candidates' => array_map(fn (Product $p) => [
-                        'product_id' => $p->id,
-                        'name' => $p->name,
-                        'price' => (int) round((float) $p->price),
-                        'stock' => (int) $p->stock,
-                        'category_name' => $p->category?->name_ar ?: $p->category?->name,
-                    ], $matches),
+                    'error' => 'تم العثور على أكثر من منتج مطابق. اعرض للتاجر القائمة المرقمة دي بالظبط (رقم + الاسم + السعر + قبل الخصم + المخزون + القسم + بصورة/من غير صورة + الوصف + تاريخ الإضافة) واسأله يختار رقم. لما يرد برقم أو بأي مميز (بصورة/من غير صورة/سعر قبل الخصم/الأحدث/الأقدم) استدعي الأداة تاني فورًا ومعاك choice_number بنفس الرقم المعروض أو المميز، وممنوع تطلب توضيح تاني وممنوع تطلب ID.',
+                    'candidates' => $this->buildProductCandidateList($tenant, $matches),
                 ],
                 'action_log' => null,
             ];
@@ -2570,6 +2700,10 @@ class QolGazarToolExecutor
         }
         if (isset($args['price_before'])) {
             $pb = (int) round((float) $args['price_before']);
+            $effectivePrice = $updates['price'] ?? (int) round((float) $product->price);
+            if ($pb > 0 && $pb <= $effectivePrice) {
+                return ['result' => ['error' => "سعر قبل الخصم ({$pb} {$curr['symbol']}) لازم يكون أكبر من سعر البيع ({$effectivePrice} {$curr['symbol']}). ارفض الطلب للتاجر بهذا السبب الواضح واسأله عن رقم صحيح، ولا تحذف أي حقل من البطاقة صامتاً."], 'action_log' => null];
+            }
             $updates['price_before'] = max(0, $pb);
         }
         if (isset($args['stock'])) {
@@ -2897,31 +3031,7 @@ class QolGazarToolExecutor
         );
 
         if (count($matches) > 1 && empty($args['product_id'])) {
-            $filtered = $matches;
-            if (isset($args['current_price']) && (int) $args['current_price'] > 0) {
-                $cp = (int) $args['current_price'];
-                $byPrice = array_values(array_filter($filtered, fn (Product $p) => (int) round((float) $p->price) === $cp));
-                if (!empty($byPrice)) {
-                    $filtered = $byPrice;
-                }
-            }
-            if (isset($args['current_stock'])) {
-                $cs = (int) $args['current_stock'];
-                $byStock = array_values(array_filter($filtered, fn (Product $p) => (int) $p->stock === $cs));
-                if (!empty($byStock)) {
-                    $filtered = $byStock;
-                }
-            }
-            if (!empty($args['filter_category_name'])) {
-                $fCat = $this->findMatchingCategory($tenant, null, (string) $args['filter_category_name']);
-                if ($fCat) {
-                    $byCat = array_values(array_filter($filtered, fn (Product $p) => (int) $p->category_id === $fCat->id));
-                    if (!empty($byCat)) {
-                        $filtered = $byCat;
-                    }
-                }
-            }
-            $matches = $filtered;
+            $matches = $this->narrowDuplicateProducts($tenant, $matches, $args);
         }
 
         if (empty($matches)) {
@@ -2930,14 +3040,8 @@ class QolGazarToolExecutor
         if (empty($args['product_id']) && count($matches) > 1) {
             return [
                 'result' => [
-                    'error' => 'تم العثور على أكثر من منتج مطابق؛ اعرض للمستخدم المنتجات دي بالاسم والسعر والمخزون والقسم فقط واسأله أي واحد يريد حذفه (ممنوع طلب ID من المستخدم أبداً).',
-                    'candidates' => array_map(fn (Product $p) => [
-                        'product_id' => $p->id,
-                        'name' => $p->name,
-                        'price' => (int) round((float) $p->price),
-                        'stock' => (int) $p->stock,
-                        'category_name' => $p->category?->name_ar ?: $p->category?->name,
-                    ], $matches),
+                    'error' => 'تم العثور على أكثر من منتج مطابق. اعرض للتاجر القائمة المرقمة دي بالظبط (رقم + الاسم + السعر + قبل الخصم + المخزون + القسم + بصورة/من غير صورة + الوصف + تاريخ الإضافة) واسأله أي واحد يحذف. لما يرد برقم أو بأي مميز استدعي الأداة تاني فورًا ومعاك choice_number بنفس الرقم المعروض، وممنوع تطلب توضيح تاني وممنوع تطلب ID.',
+                    'candidates' => $this->buildProductCandidateList($tenant, $matches),
                 ],
                 'action_log' => null,
             ];
@@ -3466,6 +3570,9 @@ class QolGazarToolExecutor
         if ($code === '' || !in_array($type, ['percentage', 'fixed'], true) || $value <= 0) {
             return ['result' => ['error' => 'كود الكوبون ونوع الخصم (نسبة أو ثابت) والقيمة مطلوبون.'], 'action_log' => null];
         }
+        if ($type === 'percentage' && $value > 100) {
+            return ['result' => ['error' => "نسبة الخصم ({$value}%) مرفوضة: الحد الأقصى للخصم النسبي 100% والمنطقي أقل من كده بكتير. ارفض الطلب للتاجر بهذا السبب واسأله عن نسبة من 1 لـ 100 ولا تجهّز بطاقة."], 'action_log' => null];
+        }
 
         $payload = [
             'code' => $code,
@@ -3509,6 +3616,10 @@ class QolGazarToolExecutor
         }
         if (isset($args['value'])) {
             $updates['value'] = max(1, (int) round((float) $args['value']));
+            $effType = $updates['type'] ?? $coupon->type;
+            if ($effType === 'percentage' && $updates['value'] > 100) {
+                return ['result' => ['error' => "نسبة الخصم ({$updates['value']}%) مرفوضة: الحد الأقصى 100%. ارفض الطلب للتاجر بهذا السبب ولا تجهّز بطاقة."], 'action_log' => null];
+            }
         }
         if (array_key_exists('min_order_value', $args)) {
             $updates['min_order_value'] = $args['min_order_value'] !== null ? max(0, (int) $args['min_order_value']) : null;
@@ -3846,8 +3957,8 @@ class QolGazarToolExecutor
             ->first();
 
         $accessToken = isset($args['access_token']) ? trim((string) $args['access_token']) : null;
-        if (!$existing && !$accessToken) {
-            return ['result' => ['error' => 'رمز الوصول (Access Token) مطلوب لإضافة بيكسل Conversion API جديد.'], 'action_log' => null];
+        if (!$existing || $accessToken) {
+            return ['result' => ['error' => 'لأمان حسابك ممنوع نستقبل أو نحفظ رمز الوصول (مفتاح الربط) في الشات. اشرح للتاجر إن الرمز بيتضاف من صفحة «ربط السيرفر (Conversion API)» في لوحة التحكم، ووجّهه لها بالرابط [[NAV:/admin/conversion-api|صفحة ربط السيرفر Conversion API]] ولا تطلب منه الرمز نهائيًا. لو عايز بيكسل عادي (رقم بيكسل فقط) فهو في [[NAV:/admin/settings|إعدادات المتجر]].'], 'action_log' => null];
         }
 
         $payload = [

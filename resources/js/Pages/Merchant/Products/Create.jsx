@@ -88,7 +88,7 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
     const { data, setData, post, processing, errors } = useForm({
         name: duplicateFrom ? (duplicateFrom.name + ' (نسخة)') : '',
         description: duplicateFrom ? (duplicateFrom.description || '') : '',
-        price_before: duplicateFrom?.price_before ? Math.round(Number(duplicateFrom.price_before)) : '',
+        price_before: Number(duplicateFrom?.price_before) > 0 ? Math.round(Number(duplicateFrom.price_before)) : '',
         price_after: duplicateFrom?.price_after ? Math.round(Number(duplicateFrom.price_after)) : '',
         stock: duplicateFrom?.stock !== undefined ? duplicateFrom.stock : '100',
         low_stock_threshold: duplicateFrom?.low_stock_threshold !== undefined ? duplicateFrom.low_stock_threshold : '5',

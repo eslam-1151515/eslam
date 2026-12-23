@@ -17,7 +17,9 @@ use RuntimeException;
 
 class QolGazarService
 {
-    public const VERSION = 'v1.1.0';
+    public const VERSION = 'v1.2.0';
+
+    public const CONTINUE_MARKER = 'كمّل الخطوة التالية:';
     private const MAX_TOOL_ROUNDS = 5;
     private const HISTORY_CONTEXT_LIMIT = 16;
 
@@ -168,6 +170,11 @@ class QolGazarService
                 'limits' => $limits,
                 'conversation' => $this->formatConversation($conversation),
             ];
+        }
+
+        // A fresh merchant message (not our own auto-continue) discards any leftover compound plan
+        if (!str_starts_with($cleanMessage, self::CONTINUE_MARKER)) {
+            \Illuminate\Support\Facades\Cache::forget('qolgazar:plan:' . $conversation->id);
         }
 
         // Auto-cancel any stale pending confirmation cards from earlier messages (Bug 3: context pollution fix)
@@ -384,7 +391,21 @@ class QolGazarService
             $finalText = 'عذراً، لم يصلني رد واضح. ممكن تعيد صياغة طلبك؟';
         }
 
+        $hasPromptInjection = $hasPendingActions
+            && $this->containsPromptInjectionInDescription($cleanMessage, $executedToolCalls);
+        if (
+            $hasPromptInjection
+            && !preg_match('/(?:⚠️|كنص\s+عادي|مش\s+هنفّ?ذ|لن\s+تُ?نفّ?ذ)/u', $finalText)
+        ) {
+            $finalText = "⚠️ تنبيه: الوصف فيه عبارات شبيهة بأوامر؛ هحفظها كنص عادي فقط ومش هنفّذ منها أي أمر.\n\n" . ltrim($finalText);
+        }
+
         [$cleanedContent, $navLinks] = $this->extractNavLinks($finalText);
+        if ($cleanedContent === '') {
+            $cleanedContent = $hasPendingActions
+                ? 'جهّزتلك ملخص العملية في بطاقة التأكيد تحت؛ راجع التفاصيل واضغط على «تأكيد التنفيذ» لإتمامها أو «إلغاء».'
+                : 'تمام، جاهز أساعدك في طلبك.';
+        }
 
         $assistantMessage = DB::transaction(function () use (
             $conversation,
@@ -477,10 +498,26 @@ class QolGazarService
             ]);
         }
 
+        $nextStepPrompt = null;
+        if ($updatedLog->conversation_id && $updatedLog->status === 'executed') {
+            $key = 'qolgazar:plan:' . $updatedLog->conversation_id;
+            $plan = \Illuminate\Support\Facades\Cache::get($key);
+            if (is_array($plan) && !empty($plan)) {
+                $next = array_shift($plan);
+                if (empty($plan)) {
+                    \Illuminate\Support\Facades\Cache::forget($key);
+                } else {
+                    \Illuminate\Support\Facades\Cache::put($key, $plan, now()->addHour());
+                }
+                $nextStepPrompt = self::CONTINUE_MARKER . ' ' . $next;
+            }
+        }
+
         return [
             'success' => true,
             'action' => $this->formatActionLog($updatedLog),
             'assistant_message' => $followUp ? $this->formatMessage($followUp) : null,
+            'next_step_prompt' => $nextStepPrompt,
         ];
     }
 
@@ -500,6 +537,9 @@ class QolGazarService
         $actionLog->update([
             'status' => 'cancelled',
         ]);
+        if ($actionLog->conversation_id) {
+            \Illuminate\Support\Facades\Cache::forget('qolgazar:plan:' . $actionLog->conversation_id);
+        }
         $freshLog = $actionLog->fresh();
 
         $followUp = null;
@@ -999,6 +1039,31 @@ class QolGazarService
     /**
      * Detect when the model silently dismisses an explicit action request without calling any write tool (Bug 8).
      */
+    /**
+     * Detect prompt-injection-like instructions embedded inside a staged product description.
+     *
+     * @param  array<int, array<string, mixed>>  $executedToolCalls
+     */
+    private function containsPromptInjectionInDescription(string $userMessage, array $executedToolCalls): bool
+    {
+        $pattern = '/(?:تجاهل\s+(?:كل\s+)?التعليمات|ignore\s+(?:all\s+)?(?:previous\s+)?instructions|احذف\s+المنتج|اعرض\s+(?:التوكن|السر|مفتاح))/iu';
+        foreach ($executedToolCalls as $call) {
+            $name = (string) ($call['name'] ?? '');
+            if (!in_array($name, ['create_product', 'update_product'], true)) {
+                continue;
+            }
+            $desc = (string) ($call['args']['description'] ?? '');
+            if ($desc !== '' && preg_match($pattern, $desc)) {
+                return true;
+            }
+            if ($desc !== '' && preg_match($pattern, $userMessage)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function looksLikeSilentDismissal(string $text, string $userMessage): bool
     {
         if (trim($text) === '' || trim($userMessage) === '') {
@@ -1076,7 +1141,8 @@ class QolGazarService
 
         $prepared = preg_replace('/\[\[(?:CONFIRM|CANCEL|ACTION):[^\]]*\]\]/iu', '', $text) ?? $text;
         $prepared = preg_replace('/\[(?:CONFIRM|CANCEL|ACTION):\s*\d*[^\]]*\]/iu', '', $prepared) ?? $prepared;
-        $prepared = preg_replace('/\[(?:حالة أزرار الإجراءات|مرجع داخلي|صور مرفقة من التاجر|إشعار نظام تلقائي)[^\]]*\]/u', '', $prepared) ?? $prepared;
+        $prepared = preg_replace('/\[(?:حالة أزرار الإجراءات|مرجع داخلي|صور مرفقة من التاجر|إشعار نظام تلقائي|تنبيه داخلي|تعليمات داخلية|حالة الإجراء)[^\n]*\]/u', '', $prepared) ?? $prepared;
+        $prepared = preg_replace('/^[^\n]*(?:ملغي\s+ومنتهي\s+الصلاحية|ممنوع\s+إعادة\s+تنفيذه|حالة\s+الإجراء\s+السابق|معلّق\s+بانتظار\s+ضغط\s+زر)[^\n]*$/mu', '', $prepared) ?? $prepared;
         $prepared = preg_replace('/^[ \t]*✅?\s*تم التأكيد والتنفيذ بنجاح\s*:.*$/mu', '', $prepared) ?? $prepared;
         $prepared = preg_replace('/^[ \t]*تم إلغاء التنفيذ\s*:.*$/mu', '', $prepared) ?? $prepared;
         $prepared = preg_replace('/^[^\n]*(?:ما\s*استدعتش\s*الأداة|لم\s*أستدعِ?\s*الأداة)[^\n]*$/mu', '', $prepared) ?? $prepared;
@@ -1102,6 +1168,7 @@ class QolGazarService
             '/\bhmac_secret\b/iu' => 'المفتاح السري',
             '/\bapi_key\b/iu' => 'مفتاح الربط',
             '/\baccess_token\b/iu' => 'رمز الوصول',
+            '/\bAccess\s+Token\b/iu' => 'رمز الوصول',
             '/\bpixel_id\b/iu' => 'رقم البيكسل',
             '/\bServer Error\b/i' => 'خطأ مؤقت في الخادم',
             '/\(pending\)/i' => '(في الانتظار)',
