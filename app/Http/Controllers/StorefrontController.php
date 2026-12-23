@@ -142,6 +142,8 @@ class StorefrontController extends Controller
             'country_code' => $tenant?->country_code ?? 'EG',
             'show_fake_visitors' => (string) Setting::get('show_fake_visitors', '0') === '1',
             'show_countdown_timer' => (string) Setting::get('show_countdown_timer', '0') === '1',
+            'free_shipping_enabled' => app(\App\Services\FreeShippingService::class)->isEnabled($tenant),
+            'free_shipping_threshold' => (int) round(app(\App\Services\FreeShippingService::class)->getThresholdBase($tenant)),
         ];
 
         // Prepare head scripts to inject

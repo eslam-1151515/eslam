@@ -216,6 +216,7 @@ Route::prefix('admin')->group(function () {
 
             // Shipping management routes
             Route::get('/shipping', [\App\Http\Controllers\Merchant\ShippingController::class, 'index'])->name('shipping.index');
+            Route::put('/shipping/free-shipping-settings', [\App\Http\Controllers\Merchant\ShippingController::class, 'updateFreeShippingSettings'])->name('shipping.free-shipping.update');
             Route::post('/shipping', [\App\Http\Controllers\Merchant\ShippingController::class, 'store'])->name('shipping.store');
             Route::put('/shipping/{governorate}', [\App\Http\Controllers\Merchant\ShippingController::class, 'update'])->name('shipping.update');
             Route::patch('/shipping/{governorate}/toggle', [\App\Http\Controllers\Merchant\ShippingController::class, 'toggleStatus'])->name('shipping.toggle');
@@ -929,6 +930,8 @@ Route::prefix('admin')->group(function () {
                 'vat_rate'                    => (float) ($tenantCtx?->vat_rate ?? 15.00),
                 'show_fake_visitors'          => (string) \App\Models\Setting::get('show_fake_visitors', '0') === '1',
                 'show_countdown_timer'        => (string) \App\Models\Setting::get('show_countdown_timer', '0') === '1',
+                'free_shipping_enabled'       => app(\App\Services\FreeShippingService::class)->isEnabled($tenantCtx),
+                'free_shipping_threshold'     => (int) round(app(\App\Services\FreeShippingService::class)->getThresholdBase($tenantCtx)),
                 'tiktok_page'                 => \App\Models\Setting::get('tiktok_page') ?: 'https://tiktok.com',
                 'google_maps_url'             => \App\Models\Setting::get('google_maps_url') ?: 'https://maps.google.com',
                 'address'                     => \App\Models\Setting::get('address') ?: 'مصر',

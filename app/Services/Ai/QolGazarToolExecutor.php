@@ -1845,9 +1845,12 @@ class QolGazarToolExecutor
             }
         }
 
+        $afterDiscount = max(0, $subtotal - $discount);
+        $qualifiesFreeShipping = app(\App\Services\FreeShippingService::class)
+            ->qualifiesForFreeShipping($afterDiscount, $tenant, $curr['code']);
         $shippingCost = 0;
         $govName = trim((string) ($args['governorate'] ?? ''));
-        if (($product->shipping_type ?? 'governorate') === 'free') {
+        if (($product->shipping_type ?? 'governorate') === 'free' || $qualifiesFreeShipping) {
             $shippingCost = 0;
         } elseif ($govName !== '') {
             $gov = $this->findMatchingShippingGovernorate($tenant, null, $govName);
@@ -1856,7 +1859,6 @@ class QolGazarToolExecutor
             }
         }
 
-        $afterDiscount = max(0, $subtotal - $discount);
         $vatAmount = 0;
         if ($tenant->vat_enabled && (float) ($tenant->vat_rate ?? 0) > 0) {
             $vatAmount = round($afterDiscount * ((float) $tenant->vat_rate / 100), 2);

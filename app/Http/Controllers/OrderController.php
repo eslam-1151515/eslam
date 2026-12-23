@@ -75,7 +75,9 @@ class OrderController extends Controller
             ];
         }
 
-        $shippingCost = $hasNonFreeShipping ? $governorate->price : 0;
+        $tenantForFreeShip = $request->attributes->get('tenant') ?? ($governorate->tenant_id ? \App\Models\Tenant::find($governorate->tenant_id) : null);
+        $qualifiesFreeShipping = app(\App\Services\FreeShippingService::class)->qualifiesForFreeShipping((float) $subtotal, $tenantForFreeShip);
+        $shippingCost = ($hasNonFreeShipping && !$qualifiesFreeShipping) ? $governorate->price : 0;
         $total = $subtotal + $shippingCost;
 
         $tenantId = optional($request->attributes->get('tenant'))->id ?? ($governorate->tenant_id ?? null);
@@ -269,7 +271,10 @@ class OrderController extends Controller
                 }
             }
 
-            $shippingCost = $hasNonFreeShipping ? $governorate->price : 0;
+            $tenantForFreeShip = $request->attributes->get('tenant') ?? ($governorate->tenant_id ? \App\Models\Tenant::find($governorate->tenant_id) : null);
+            $netSubtotal = max(0, (float) $subtotal - (float) $discount);
+            $qualifiesFreeShipping = app(\App\Services\FreeShippingService::class)->qualifiesForFreeShipping($netSubtotal, $tenantForFreeShip);
+            $shippingCost = ($hasNonFreeShipping && !$qualifiesFreeShipping) ? $governorate->price : 0;
             $total = max(0, $subtotal - $discount + $shippingCost);
 
             $tenantId = optional($request->attributes->get('tenant'))->id ?? ($governorate->tenant_id ?? null);

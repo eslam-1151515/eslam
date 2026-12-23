@@ -169,6 +169,16 @@
   * **التسجيل الصوتي (الريكورد):** إضافة زر المايك وشريط التسجيل (حتى 30 ثانية مع إلغاء/إرسال) في [`sales-chat.js`](file:///e:/programing/flutter%20project/ordersaif.com/public/shop/sales-chat.js) و[`sales-chat.css`](file:///e:/programing/flutter%20project/ordersaif.com/public/shop/sales-chat.css)، مع نقطة نهاية `POST /public-api/sales-chat/voice` في [`StorefrontSalesChatController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/StorefrontSalesChatController.php) ودالة `handleVoiceMessage()` في [`StorefrontSalesAiService.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/StorefrontSalesAiService.php) مع فحص حدود السبام قبل تفريغ الصوت.
   * **ترقية الذكاء البيعي والبحث العربي:** إضافة بحث عربي مرن (تطبيع `أ/إ/آ` و `ة/ه` و `ى/ي` والمثنى والجمع مثل `طرحتين -> طرح`) و Fallback ذكي يرجع أبرز منتجات المتجر، مع حقن ملخص الكتالوج وشرائح الأسعار (`buildCatalogBrief`) مباشرة في برومبت البائعة وقاعدة «اعرضي الأول وبعدين اسألي» وصمام أمان لإرفاق كروت المنتجات تلقائياً.
 
+### 7. إرجاع الطلب لحالة «قيد الانتظار» + الشحن المجاني التلقائي عند مبلغ محدد (تحديث 23 ديسمبر 2026):
+* **إرجاع الطلب إلى «قيد الانتظار» (فردي وجماعي):**
+  * في صفحة الطلبات [`Merchant/Orders/Index.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Pages/Merchant/Orders/Index.jsx) وتفاصيل الطلب [`Show.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Pages/Merchant/Orders/Show.jsx): إضافة قائمة تغيير الحالة مباشرة لكل طلب فردي (كمبيوتر وموبايل)، وإضافة خيار «قيد الانتظار» في شريط التحديد الجماعي (Multi-Select).
+  * في [`Merchant/OrderController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/Merchant/OrderController.php): إضافة `deductOrderStock()` لإعادة خصم المخزون تلقائياً عند إعادة تفعيل طلب كان ملغي أو وهمي، ومنع التكرار عند اختيار نفس الحالة.
+* **الشحن المجاني التلقائي عند الوصول لمبلغ معين (معزول لكل متجر):**
+  * خدمة موحدة [`FreeShippingService.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/FreeShippingService.php) مع دعم العملات المتعددة (`EGP`/`SAR`/`USD`) وفرض الشرط من السيرفر في `CheckoutController` و`OrderController` و`Api\v1\OrderController` والمساعد الذكي.
+  * لوحة التحكم: كارت **«الشحن المجاني التلقائي»** داخل **الإعدادات ← الشحن (`/admin/shipping`)** في [`Merchant/Shipping/Index.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Pages/Merchant/Shipping/Index.jsx) مع معاينة حية لشريط التقدم.
+  * واجهة المتجر (كل الثيمات الـ 5): شريط تقدم تفاعلي `window.FreeShippingBar` داخل [`shared.js`](file:///e:/programing/flutter%20project/ordersaif.com/public/shop/shared.js) ومفعّل في `cart.html` و`product.html` و`checkout.html` و`checkout.blade.php` و`landing.blade.php` لتحويل الشحن لمجاني تلقائياً.
+* **الاختبارات:** [`OrderPendingStatusAndFreeShippingTest.php`](file:///e:/programing/flutter%20project/ordersaif.com/tests/Feature/OrderPendingStatusAndFreeShippingTest.php) — نجاح **30/30 اختباراً (225 تحققاً)** مع اختبارات الدفع والشحن والشات الذكي.
+
 ---
 
 ## 6. نظام الرفع والتحديث الحي (Zero-Downtime Deployment)

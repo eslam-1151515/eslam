@@ -3,8 +3,11 @@
 namespace App\Http\Controllers\Merchant;
 
 use App\Http\Controllers\Controller;
+use App\Models\Setting;
 use App\Models\ShippingGovernorate;
+use App\Models\Tenant;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class ShippingController extends Controller
@@ -12,10 +15,48 @@ class ShippingController extends Controller
     public function index()
     {
         $governorates = ShippingGovernorate::orderBy('name')->get();
-        
+        $tenantId = app()->bound(Tenant::class)
+            ? app(Tenant::class)?->id
+            : (session()->get('tenant_id') ?? config('tenant.id'));
+
         return Inertia::render('Merchant/Shipping/Index', [
             'governorates' => $governorates,
+            'freeShipping' => [
+                'enabled'   => (string) Setting::get('free_shipping_enabled', '0', $tenantId) === '1',
+                'threshold' => (int) round((float) Setting::get('free_shipping_threshold', 0, $tenantId)),
+            ],
         ]);
+    }
+
+    public function updateFreeShippingSettings(Request $request)
+    {
+        $validated = $request->validate([
+            'enabled'   => ['required', 'boolean'],
+            'threshold' => ['nullable', 'integer', 'min:0', 'max:1000000'],
+        ], [
+            'threshold.integer' => 'الحد الأدنى يجب أن يكون رقماً صحيحاً',
+            'threshold.min'     => 'الحد الأدنى لا يمكن أن يكون أقل من صفر',
+            'threshold.max'     => 'الحد الأدنى مرتفع جداً',
+        ]);
+
+        $enabled = (bool) $validated['enabled'];
+        $threshold = (int) ($validated['threshold'] ?? 0);
+
+        if ($enabled && $threshold < 1) {
+            throw ValidationException::withMessages([
+                'threshold' => 'يرجى إدخال مبلغ صحيح أكبر من صفر لتفعيل الشحن المجاني التلقائي',
+            ]);
+        }
+
+        $tenantId = app()->bound(Tenant::class)
+            ? app(Tenant::class)?->id
+            : (session()->get('tenant_id') ?? config('tenant.id'));
+
+        Setting::set('free_shipping_enabled', $enabled ? '1' : '0', 'shipping', $tenantId);
+        Setting::set('free_shipping_threshold', (string) max(0, $threshold), 'shipping', $tenantId);
+
+        return redirect()->route('shipping.index')
+            ->with('success', 'تم حفظ إعدادات الشحن المجاني التلقائي بنجاح ✓');
     }
 
     public function store(Request $request)

@@ -221,7 +221,7 @@ export default function OrderShow({ order, productsList = [], governoratesList =
 
     const getStatusText = (status) => {
         const statuses = {
-            pending: 'في الانتظار',
+            pending: 'قيد الانتظار',
             processing: 'قيد التجهيز',
             confirmed: 'مؤكد',
             shipped: 'في التوصيل',
@@ -453,7 +453,7 @@ ${totalsBlock}${shippingBlock}`;
                                 onChange={(e) => handleStatusChange(e.target.value)}
                                 className="bg-white border border-gray-300 rounded-lg text-xs px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-gray-800"
                             >
-                                <option value="pending">في الانتظار</option>
+                                <option value="pending">قيد الانتظار</option>
                                 {order.status === 'processing' && <option value="processing">قيد التجهيز</option>}
                                 <option value="confirmed">مؤكد</option>
                                 <option value="shipped">في التوصيل</option>

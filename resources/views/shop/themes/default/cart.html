@@ -552,7 +552,9 @@
     </div>
 
     <!-- Cart content -->
-    <div id="cart-content" class="cart-grid" style="display:none;">
+    <div id="cart-content" style="display:none;">
+      <div id="cart-free-shipping-bar" style="display:none; margin-bottom: 1.25rem;"></div>
+      <div class="cart-grid">
       <div>
         <div class="cart-items-box">
           <div id="cart-items-list"></div>
@@ -582,6 +584,10 @@
           </span>
           <span id="sum-discount">—</span>
         </div>
+        <div class="summary-row" id="sum-shipping-row">
+          <span>الشحن</span>
+          <span id="sum-shipping-val" style="color:#64748b; font-size:0.85rem;">يُحسب عند إتمام الطلب</span>
+        </div>
         <div class="summary-row total-row">
           <span>الإجمالي</span>
           <span id="sum-total">—</span>
@@ -602,6 +608,7 @@
         </button>
         <a href="/shop/products.html" class="continue-btn">← متابعة التسوق</a>
       </div>
+      </div>
     </div>
   </main>
 
@@ -611,7 +618,7 @@
     <i class="fa-brands fa-whatsapp"></i>
   </a> -->
 
-  <script src="/shop/shared.js?v=20260714"></script>
+  <script src="/shop/shared.js?v=20261223_1"></script>
 
   <script>
     // ======================================
@@ -665,7 +672,7 @@
       document.getElementById('cart-loading').style.display = 'none';
       if (items.length === 0 && saved.length === 0) { showEmpty(); return; }
       document.getElementById('cart-empty').style.display = 'none';
-      document.getElementById('cart-content').style.display = 'grid';
+      document.getElementById('cart-content').style.display = 'block';
       var subtotal = 0;
       var badge = document.getElementById('items-count-badge');
       badge.style.display = 'inline-block';
@@ -728,16 +735,33 @@
         discount = Math.min(discount, subtotal);
       }
 
+      var netSubtotal = Math.max(0, subtotal - discount);
       if (discount > 0 && couponCode) {
         document.getElementById('sum-discount-row').style.display = 'flex';
         document.getElementById('sum-discount').textContent = '−' + fmt(discount);
         document.getElementById('sum-coupon-code').textContent = '(' + couponCode + ')';
         document.getElementById('coupon-input').value = couponCode;
-        document.getElementById('sum-total').textContent = fmt(Math.max(0, subtotal - discount));
+        document.getElementById('sum-total').textContent = fmt(netSubtotal);
       } else {
         document.getElementById('sum-discount-row').style.display = 'none';
         document.getElementById('coupon-input').value = '';
         document.getElementById('sum-total').textContent = fmt(subtotal);
+      }
+      var allItemsFree = items.length > 0 && items.every(function(it) { return it.shipping_type === 'free'; });
+      var qualifiesFreeShipping = (window.FreeShippingBar && window.FreeShippingBar.isQualified(netSubtotal));
+      if (window.FreeShippingBar && typeof window.FreeShippingBar.render === 'function') {
+        window.FreeShippingBar.render('#cart-free-shipping-bar', netSubtotal, {
+          showCta: true,
+          allItemsFree: allItemsFree
+        });
+      }
+      var sumShipEl = document.getElementById('sum-shipping-val');
+      if (sumShipEl) {
+        if (allItemsFree || qualifiesFreeShipping) {
+          sumShipEl.innerHTML = '<span style="color:#16a34a;font-weight:800;">مجاني 🎉</span>';
+        } else {
+          sumShipEl.innerHTML = '<span style="color:#64748b;font-size:0.85rem;">يُحسب عند إتمام الطلب</span>';
+        }
       }
       var savedBox = document.getElementById('saved-box');
       if (saved && saved.length > 0) {
@@ -931,6 +955,7 @@
     // Load cart on page load
     loadCart();
     window.addEventListener('store:currency-changed', function() { loadCart(); });
+    window.addEventListener('store:settings-loaded', function() { loadCart(); });
 
     // Load settings dynamically (logo, phone, whatsapp)
     (function () {

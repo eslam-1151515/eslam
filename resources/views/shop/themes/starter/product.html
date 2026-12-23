@@ -426,7 +426,7 @@
     }
   </style>
   <script>window.API_BASE = '/public-api';</script>
-  <script src="/shop/shared.js?v=20260907_3"></script>
+  <script src="/shop/shared.js?v=20261223_1"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const id = params.get('id');
@@ -556,6 +556,7 @@
               ${p.shipping_type === 'free' ? `<div style="padding: 6px 12px; background: #dcfce7; color: #166534; border-radius: 6px; font-size: 0.875rem; font-weight: 600; display: inline-block;"><i class="fa fa-truck" style="margin-left: 6px;"></i>الشحن مجاناً</div>` : ''}
               <div id="stockIndicator"></div>
             </div>
+            <div id="productFreeShippingBar" style="display: none; margin: 8px 0 12px;"></div>
             <!-- COUNTDOWN TIMER -->
             ${(window.__SITE_SETTINGS__ && window.__SITE_SETTINGS__.show_countdown_timer === true) && p.price_before && p.price_before > (p.price_after || 0) ? `
             <div id="productCountdown">
@@ -1695,19 +1696,37 @@
       let shippingCost = 0;
       const shippingEl = document.getElementById('qcShippingCost');
       const govSelect = document.getElementById('quickGovernorateSelect');
+      const qualifiedFreeShipping = Boolean(window.FreeShippingBar && window.FreeShippingBar.isQualified(productTotal));
 
-      if (p.shipping_type === 'free') {
+      if (window.FreeShippingBar && typeof window.FreeShippingBar.render === 'function') {
+        window.FreeShippingBar.render('#productFreeShippingBar', productTotal, {
+          showCta: false,
+          allItemsFree: p.shipping_type === 'free',
+          hideWhenAllItemsFree: true,
+          compact: true
+        });
+      }
+
+      const govId = govSelect ? govSelect.value : null;
+      let govShippingPrice = 0;
+      if (govId && window.governoratesData) {
+        const gov = window.governoratesData.find(g => String(g.id) === String(govId));
+        if (gov) govShippingPrice = Number(gov.price !== undefined ? gov.price : (gov.shipping_cost || 0)) || 0;
+      }
+
+      if (p.shipping_type === 'free' || qualifiedFreeShipping) {
         shippingCost = 0;
         if (shippingEl) {
-          shippingEl.textContent = 'شحن مجاني';
-          shippingEl.style.color = '#16a34a';
+          if (qualifiedFreeShipping && p.shipping_type !== 'free' && govShippingPrice > 0) {
+            const origFmt = (window.BirdCart && window.BirdCart.formatEGP) ? window.BirdCart.formatEGP(govShippingPrice) : govShippingPrice;
+            shippingEl.innerHTML = `<span style="text-decoration:line-through;color:#94a3b8;font-size:0.82rem;margin-left:6px;">${origFmt}</span><span style="color:#16a34a;font-weight:800;">شحن مجاني 🎉</span>`;
+          } else {
+            shippingEl.textContent = qualifiedFreeShipping ? 'شحن مجاني 🎉' : 'شحن مجاني';
+            shippingEl.style.color = '#16a34a';
+          }
         }
       } else {
-        const govId = govSelect ? govSelect.value : null;
-        if (govId && window.governoratesData) {
-          const gov = window.governoratesData.find(g => String(g.id) === String(govId));
-          if (gov) shippingCost = Number(gov.price !== undefined ? gov.price : (gov.shipping_cost || 0)) || 0;
-        }
+        shippingCost = govShippingPrice;
         if (shippingEl) {
           if (!govId) {
             shippingEl.textContent = '—';
@@ -1728,6 +1747,12 @@
         totalEl.innerHTML = (window.BirdCart && window.BirdCart.formatEGP) ? window.BirdCart.formatEGP(grandTotal) : grandTotal;
       }
     };
+
+    window.addEventListener('store:settings-loaded', function () {
+      if (typeof window.updateQuickCheckoutSummary === 'function') {
+        window.updateQuickCheckoutSummary();
+      }
+    });
 
     window.addEventListener('store:currency-changed', function () {
       const p = window.currentProductData;

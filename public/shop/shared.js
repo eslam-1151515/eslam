@@ -188,6 +188,9 @@
       if (window.StoreCurrency && typeof window.StoreCurrency.refreshUI === 'function') {
         window.StoreCurrency.refreshUI();
       }
+      try {
+        window.dispatchEvent(new CustomEvent('store:settings-loaded', { detail: window.__SITE_SETTINGS__ }));
+      } catch (e) {}
       renderCustomMenus();
 
       if (data.facebook_pixel_id) {
@@ -753,6 +756,251 @@ window.StoreCurrency = (function() {
     refreshUI,
     injectSwitchers,
     recalculateCartCurrency,
+  };
+})();
+
+// ─── Automatic Free Shipping Progress Bar (Global E-Commerce Standard) ──────
+window.FreeShippingBar = (function() {
+  function injectStyles() {
+    if (document.getElementById('os-free-ship-style')) return;
+    const style = document.createElement('style');
+    style.id = 'os-free-ship-style';
+    style.textContent = `
+      .os-fsb-wrap {
+        direction: rtl;
+        text-align: right;
+        background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 100%);
+        border: 1px solid #c7d2fe;
+        border-radius: 14px;
+        padding: 12px 14px;
+        font-family: var(--font-family, 'Cairo', sans-serif);
+        box-sizing: border-box;
+        transition: all 0.25s ease;
+      }
+      .os-fsb-wrap.os-fsb-unlocked {
+        background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+        border-color: #6ee7b7;
+      }
+      .os-fsb-wrap.os-fsb-compact {
+        padding: 9px 12px;
+        border-radius: 10px;
+      }
+      .os-fsb-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
+      }
+      .os-fsb-wrap.os-fsb-unlocked .os-fsb-head {
+        margin-bottom: 6px;
+      }
+      .os-fsb-msg {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 0.88rem;
+        line-height: 1.45;
+        color: #1e293b;
+        font-weight: 600;
+      }
+      .os-fsb-wrap.os-fsb-compact .os-fsb-msg {
+        font-size: 0.82rem;
+      }
+      .os-fsb-wrap.os-fsb-unlocked .os-fsb-msg {
+        color: #065f46;
+        font-weight: 700;
+      }
+      .os-fsb-msg strong {
+        color: var(--primary-color, #4f46e5);
+        font-weight: 800;
+      }
+      .os-fsb-wrap.os-fsb-unlocked .os-fsb-msg strong {
+        color: #047857;
+      }
+      .os-fsb-cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 10px;
+        border-radius: 8px;
+        background: #ffffff;
+        border: 1px solid #c7d2fe;
+        color: var(--primary-color, #4f46e5);
+        font-size: 0.78rem;
+        font-weight: 800;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: all 0.2s ease;
+      }
+      .os-fsb-cta:hover {
+        background: var(--primary-color, #4f46e5);
+        color: #ffffff;
+        border-color: var(--primary-color, #4f46e5);
+      }
+      .os-fsb-track {
+        width: 100%;
+        height: 8px;
+        background: #e2e8f0;
+        border-radius: 999px;
+        overflow: hidden;
+      }
+      .os-fsb-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--primary-color, #4f46e5), #7c3aed);
+        transition: width 0.4s ease;
+      }
+      .os-fsb-wrap.os-fsb-unlocked .os-fsb-fill {
+        background: linear-gradient(90deg, #10b981, #059669);
+      }
+      .os-fsb-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 5px;
+        font-size: 0.74rem;
+        color: #64748b;
+        font-weight: 600;
+      }
+      .os-fsb-wrap.os-fsb-unlocked .os-fsb-meta {
+        color: #047857;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function getSettings() {
+    return window.__SITE_SETTINGS__ || {};
+  }
+
+  function isEnabled() {
+    const s = getSettings();
+    const flag = s.free_shipping_enabled;
+    const enabled = flag === true || flag === 1 || String(flag) === '1' || String(flag) === 'true';
+    const rawThreshold = Number(s.free_shipping_threshold || 0);
+    return enabled && rawThreshold > 0;
+  }
+
+  function getThreshold() {
+    const s = getSettings();
+    const rawThreshold = Math.max(0, Number(s.free_shipping_threshold || 0));
+    if (!rawThreshold) return 0;
+    if (window.StoreCurrency && typeof window.StoreCurrency.convert === 'function') {
+      return Number(window.StoreCurrency.convert(
+        rawThreshold,
+        window.StoreCurrency.getBaseCurrency(),
+        window.StoreCurrency.getActiveCurrency()
+      )) || 0;
+    }
+    return Math.round(rawThreshold);
+  }
+
+  function formatMoney(val) {
+    if (window.StoreCurrency && typeof window.StoreCurrency.format === 'function') {
+      return window.StoreCurrency.format(val, undefined, true);
+    }
+    return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(Number(val || 0))) + ' ج.م';
+  }
+
+  function getState(amount) {
+    const enabled = isEnabled();
+    const threshold = enabled ? getThreshold() : 0;
+    const current = Math.max(0, Number(amount || 0));
+    if (!enabled || threshold <= 0) {
+      return { enabled: false, threshold: 0, current, remaining: 0, percent: 0, qualified: false };
+    }
+    const remaining = Math.max(0, threshold - current);
+    const percent = Math.min(100, Math.max(0, Math.round((current / threshold) * 100)));
+    return {
+      enabled: true,
+      threshold,
+      current,
+      remaining,
+      percent,
+      qualified: current >= threshold,
+    };
+  }
+
+  function isQualified(amount) {
+    return getState(amount).qualified;
+  }
+
+  function render(containerOrSelector, amount, options = {}) {
+    const el = typeof containerOrSelector === 'string'
+      ? document.querySelector(containerOrSelector)
+      : containerOrSelector;
+    if (!el) return null;
+
+    const state = getState(amount);
+    if (!state.enabled) {
+      if (options.allItemsFree && !options.hideWhenAllItemsFree) {
+        injectStyles();
+        el.style.display = '';
+        el.innerHTML = `<div class="os-fsb-wrap os-fsb-unlocked${options.compact ? ' os-fsb-compact' : ''}">
+          <div class="os-fsb-head" style="margin-bottom:0;">
+            <span class="os-fsb-msg"><span>🎉</span><span>منتجاتك تشمل <strong>شحن مجاني!</strong></span></span>
+          </div>
+        </div>`;
+        return state;
+      }
+      el.innerHTML = '';
+      el.style.display = 'none';
+      return state;
+    }
+
+    if (options.allItemsFree && options.hideWhenAllItemsFree) {
+      el.innerHTML = '';
+      el.style.display = 'none';
+      return state;
+    }
+
+    injectStyles();
+    el.style.display = '';
+
+    if (options.allItemsFree) {
+      el.innerHTML = `<div class="os-fsb-wrap os-fsb-unlocked${options.compact ? ' os-fsb-compact' : ''}">
+        <div class="os-fsb-head" style="margin-bottom:0;">
+          <span class="os-fsb-msg"><span>🎉</span><span>منتجاتك تشمل <strong>شحن مجاني!</strong></span></span>
+        </div>
+      </div>`;
+      return state;
+    }
+
+    const compactCls = options.compact ? ' os-fsb-compact' : '';
+    if (state.qualified) {
+      el.innerHTML = `<div class="os-fsb-wrap os-fsb-unlocked${compactCls}">
+        <div class="os-fsb-head">
+          <span class="os-fsb-msg"><span>🎉</span><span>مبروك! حصلت على <strong>شحن مجاني</strong> تلقائياً</span></span>
+        </div>
+        <div class="os-fsb-track"><div class="os-fsb-fill" style="width:100%;"></div></div>
+        ${options.compact ? '' : `<div class="os-fsb-meta"><span>تم بلوغ الحد الأدنى (${formatMoney(state.threshold)})</span><span>100%</span></div>`}
+      </div>`;
+    } else {
+      const ctaHtml = options.showCta
+        ? `<a href="/shop/products.html" class="os-fsb-cta">أكمل طلبك ←</a>`
+        : '';
+      el.innerHTML = `<div class="os-fsb-wrap${compactCls}">
+        <div class="os-fsb-head">
+          <span class="os-fsb-msg"><span>🚚</span><span>أضف بقيمة <strong>${formatMoney(state.remaining)}</strong> فقط للحصول على <strong>شحن مجاني!</strong></span></span>
+          ${ctaHtml}
+        </div>
+        <div class="os-fsb-track"><div class="os-fsb-fill" style="width:${state.percent}%;"></div></div>
+        ${options.compact ? '' : `<div class="os-fsb-meta"><span>${formatMoney(state.current)} / ${formatMoney(state.threshold)}</span><span>${state.percent}%</span></div>`}
+      </div>`;
+    }
+
+    return state;
+  }
+
+  return {
+    isEnabled,
+    getThreshold,
+    getState,
+    isQualified,
+    formatMoney,
+    render,
   };
 })();
 

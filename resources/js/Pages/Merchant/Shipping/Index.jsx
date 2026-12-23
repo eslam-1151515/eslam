@@ -99,7 +99,7 @@ const GovForm = ({ data, setData, errors, processing, onSubmit, onClose, submitL
     </form>
 );
 
-export default function ShippingIndex({ governorates }) {
+export default function ShippingIndex({ governorates, freeShipping = { enabled: false, threshold: 0 } }) {
     const { flash } = usePage().props;
 
     const { tenantCurrency } = usePage().props;
@@ -107,6 +107,23 @@ export default function ShippingIndex({ governorates }) {
     const [editingGov, setEditingGov]       = useState(null);
     const [showEditModal, setShowEditModal] = useState(false);
     const [showAddModal, setShowAddModal]   = useState(false);
+
+    /* ===== Form: Free Shipping Threshold ===== */
+    const {
+        data: freeData, setData: setFreeData,
+        put: putFreeShipping, processing: freeProcessing,
+        errors: freeErrors,
+    } = useForm({
+        enabled: Boolean(freeShipping?.enabled),
+        threshold: freeShipping?.threshold > 0 ? String(freeShipping.threshold) : '',
+    });
+
+    const handleFreeShippingSubmit = (e) => {
+        e.preventDefault();
+        putFreeShipping('/admin/shipping/free-shipping-settings', {
+            preserveScroll: true,
+        });
+    };
 
     /* ===== Form: Edit ===== */
     const {
@@ -195,6 +212,95 @@ export default function ShippingIndex({ governorates }) {
                         ⚠️ {flash.error}
                     </div>
                 )}
+
+                {/* ===== Free Shipping Threshold Card ===== */}
+                <form
+                    onSubmit={handleFreeShippingSubmit}
+                    className="bg-white shadow-sm rounded-2xl p-5 border border-emerald-200/80 space-y-4"
+                >
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-xl shrink-0">
+                                🎁
+                            </div>
+                            <div>
+                                <h3 className="text-base font-extrabold text-gray-900">
+                                    الشحن المجاني التلقائي (عند الوصول لمبلغ معين)
+                                </h3>
+                                <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">
+                                    شجّع عملاءك على زيادة قيمة السلة بمنحهم شحن مجاني تلقائياً عند تجاوز فاتورتهم المبلغ المحدد. يظهر شريط تذكير وتقدم تلقائياً في صفحة المنتج والسلة وإتمام الطلب.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 self-start sm:self-center bg-gray-50 px-3 py-2 rounded-xl border border-gray-200">
+                            <span className={`text-xs font-bold ${freeData.enabled ? 'text-emerald-700' : 'text-gray-500'}`}>
+                                {freeData.enabled ? 'مفعّل' : 'متوقف'}
+                            </span>
+                            <ToggleSwitch
+                                checked={freeData.enabled}
+                                onChange={() => setFreeData('enabled', !freeData.enabled)}
+                            />
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end pt-2 border-t border-gray-100">
+                        <div className="md:col-span-2">
+                            <label className="block text-sm font-bold text-gray-700 mb-1.5">
+                                الحد الأدنى للطلب للحصول على شحن مجاني ({currencySymbol})
+                            </label>
+                            <div className="relative">
+                                <input
+                                    type="number"
+                                    min={freeData.enabled ? '1' : '0'}
+                                    step="1"
+                                    value={freeData.threshold}
+                                    onChange={(e) => setFreeData('threshold', e.target.value)}
+                                    placeholder="مثال: 1000"
+                                    className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 text-sm font-bold focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all"
+                                />
+                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500">
+                                    {currencySymbol}
+                                </span>
+                            </div>
+                            {freeErrors.threshold && (
+                                <p className="text-red-600 text-xs font-semibold mt-1">{freeErrors.threshold}</p>
+                            )}
+                            {freeErrors.enabled && (
+                                <p className="text-red-600 text-xs font-semibold mt-1">{freeErrors.enabled}</p>
+                            )}
+                        </div>
+
+                        <button
+                            type="submit"
+                            disabled={freeProcessing}
+                            className="w-full py-2.5 px-5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl shadow-sm transition-all disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                            {freeProcessing ? (
+                                <span>جاري الحفظ...</span>
+                            ) : (
+                                <>
+                                    <span>💾</span>
+                                    <span>حفظ الإعدادات</span>
+                                </>
+                            )}
+                        </button>
+                    </div>
+
+                    {freeData.enabled && Number(freeData.threshold) > 0 && (
+                        <div className="bg-gradient-to-l from-indigo-50/70 to-emerald-50/50 border border-indigo-100 rounded-xl p-3.5 space-y-2">
+                            <div className="flex items-center justify-between text-xs font-bold text-gray-800">
+                                <span>
+                                    🚚 معاينة ما سيراه العميل: باقي <strong className="text-indigo-700">{Math.round(Number(freeData.threshold) * 0.4).toLocaleString('en-US')} {currencySymbol}</strong> للحصول على <strong className="text-emerald-700">شحن مجاني!</strong>
+                                </span>
+                                <span className="text-[11px] text-gray-500 font-mono">60%</span>
+                            </div>
+                            <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+                                <div className="h-full bg-indigo-600 rounded-full" style={{ width: '60%' }} />
+                            </div>
+                        </div>
+                    )}
+                </form>
 
                 {/* ===== Table ===== */}
                 <div className="bg-white shadow-sm rounded-lg p-3 border border-gray-100">

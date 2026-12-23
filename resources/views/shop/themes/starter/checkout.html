@@ -157,7 +157,9 @@
           <h3 style="color: #111827; font-size: 16px; font-weight: 700; margin: 0 0 16px; padding-bottom: 12px; border-bottom: 2px solid #f3f4f6;">
             ملخص الطلب
           </h3>
-          
+
+          <div id="checkoutFreeShippingBar" style="display: none; margin-bottom: 14px;"></div>
+
           <div id="orderSummary" style="margin-bottom: 16px;">
             <!-- Cart items populated by JS -->
           </div>
@@ -205,7 +207,7 @@
     </div>
   </footer>
 
-  <script src="/shop/shared.js?v=20260907_3"></script>
+  <script src="/shop/shared.js?v=20261223_1"></script>
   <script>
     let currentShippingCost = 0;
     let governoratesData = [];
@@ -367,42 +369,63 @@
     // Update shipping
     function updateShippingCost() {
       const cartItems = (typeof BirdCart !== 'undefined') ? BirdCart.getCart() : [];
+      const subtotal = cartItems.reduce((sum, item) => sum + ((parseFloat(item.price) || 0) * (parseInt(item.qty) || 1)), 0);
+      const netSubtotal = Math.max(0, subtotal - (appliedDiscount || 0));
       const hasNonFreeShipping = cartItems.some(item => item.shipping_type !== 'free');
+      const qualifiedFreeShipping = Boolean(window.FreeShippingBar && window.FreeShippingBar.isQualified(netSubtotal));
 
-      if (!hasNonFreeShipping) {
+      if (window.FreeShippingBar && typeof window.FreeShippingBar.render === 'function') {
+        window.FreeShippingBar.render('#checkoutFreeShippingBar', netSubtotal, {
+          showCta: true,
+          allItemsFree: cartItems.length > 0 && !hasNonFreeShipping
+        });
+      }
+
+      const select = document.getElementById('governorateSelect');
+      const selectedOption = select ? select.options[select.selectedIndex] : null;
+      let govShippingPrice = 0;
+
+      if (selectedOption && selectedOption.value && selectedOption.dataset.shipping) {
+        if (selectedOption.dataset.isActive === 'true' || selectedOption.dataset.isActive === '1') {
+          govShippingPrice = parseInt(selectedOption.dataset.shipping) || 0;
+        }
+      }
+
+      const fmtShip = (val) => (window.StoreCurrency && typeof window.StoreCurrency.format === 'function')
+        ? window.StoreCurrency.format(val, undefined, true)
+        : (new Intl.NumberFormat('en-EG').format(val) + ' جنيه');
+
+      const shippingElement = document.getElementById('shippingCost');
+      if (!hasNonFreeShipping || qualifiedFreeShipping) {
         currentShippingCost = 0;
-        const shEl = document.getElementById('shippingCost');
-        if (shEl) {
-          shEl.textContent = 'مجاني';
-          shEl.style.color = '#16a34a';
+        if (shippingElement) {
+          if (qualifiedFreeShipping && hasNonFreeShipping && govShippingPrice > 0) {
+            shippingElement.innerHTML = `<span style="text-decoration:line-through;color:#94a3b8;font-size:12px;margin-left:6px;">${fmtShip(govShippingPrice)}</span><span style="color:#16a34a;font-weight:800;">مجاني 🎉</span>`;
+          } else {
+            shippingElement.textContent = qualifiedFreeShipping ? 'مجاني 🎉' : 'مجاني';
+            shippingElement.style.color = '#16a34a';
+          }
         }
         updateTotalAmount();
         return;
       }
 
-      const select = document.getElementById('governorateSelect');
-      const selectedOption = select ? select.options[select.selectedIndex] : null;
-
-      if (selectedOption && selectedOption.value && selectedOption.dataset.shipping) {
-        if (selectedOption.dataset.isActive === 'true' || selectedOption.dataset.isActive === '1') {
-          currentShippingCost = parseInt(selectedOption.dataset.shipping) || 0;
-        } else {
-          currentShippingCost = 0;
-        }
-      } else {
-        currentShippingCost = 0;
-      }
-
-      const shippingElement = document.getElementById('shippingCost');
+      currentShippingCost = govShippingPrice;
       if (shippingElement) {
-        shippingElement.textContent = currentShippingCost > 0 
-          ? new Intl.NumberFormat('en-EG').format(currentShippingCost) + ' جنيه'
-          : (select && select.value ? 'مجاني' : '—');
-        shippingElement.style.color = currentShippingCost > 0 ? '#4f46e5' : '#16a34a';
+        if (currentShippingCost > 0) {
+          shippingElement.innerHTML = fmtShip(currentShippingCost);
+          shippingElement.style.color = '#4f46e5';
+        } else {
+          shippingElement.textContent = (select && select.value ? 'مجاني' : '—');
+          shippingElement.style.color = '#16a34a';
+        }
       }
 
       updateTotalAmount();
     }
+
+    window.addEventListener('store:settings-loaded', updateShippingCost);
+    window.addEventListener('store:currency-changed', updateShippingCost);
 
     // Render summary
     function updateOrderSummary() {

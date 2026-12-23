@@ -113,6 +113,10 @@ class LandingPageController extends Controller
         $theme = $this->getThemeData($tenant);
         $governorates = \App\Models\ShippingGovernorate::where('tenant_id', $tenantId)->where('is_active', true)->get();
 
+        $freeShippingConfig = app(\App\Services\FreeShippingService::class)->getConfig($tenant, $activeCurrency);
+        $freeShippingEnabled = $freeShippingConfig['free_shipping_enabled'];
+        $freeShippingThresholdActive = $freeShippingConfig['free_shipping_threshold_active'];
+
         return view('shop.landing', compact(
             'landingPage',
             'sections',
@@ -126,7 +130,9 @@ class LandingPageController extends Controller
             'currenciesMeta',
             'vatEnabled',
             'vatRate',
-            'countryCode'
+            'countryCode',
+            'freeShippingEnabled',
+            'freeShippingThresholdActive'
         ));
     }
 

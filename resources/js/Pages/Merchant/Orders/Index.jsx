@@ -31,6 +31,7 @@ export default function OrdersIndex({
 
     // Bulk selection & actions state
     const [selectedIds, setSelectedIds] = useState([]);
+    const [updatingStatusId, setUpdatingStatusId] = useState(null);
     const [showShipModal, setShowShipModal] = useState(false);
     const [selectedProvider, setSelectedProvider] = useState(shippingGateways?.[0]?.provider || 'jnt');
     const [isShipping, setIsShipping] = useState(false);
@@ -288,6 +289,19 @@ export default function OrdersIndex({
         });
     };
 
+    // Single Order Inline Status Change
+    const handleSingleStatusChange = (order, newStatus) => {
+        if (!newStatus || newStatus === order.status) return;
+        setUpdatingStatusId(order.id);
+        router.patch(`/admin/orders/${order.id}/status`, {
+            status: newStatus,
+        }, {
+            preserveScroll: true,
+            preserveState: true,
+            onFinish: () => setUpdatingStatusId(null),
+        });
+    };
+
     const handleOrderView = (order) => {
         if (isSubscriptionExpired) {
             return;
@@ -301,7 +315,7 @@ export default function OrdersIndex({
 
 
     const statusConfig = {
-        pending:    { text: 'في الانتظار', color: 'bg-yellow-50 text-yellow-700 border-yellow-100' },
+        pending:    { text: 'قيد الانتظار', color: 'bg-yellow-50 text-yellow-700 border-yellow-100' },
         processing: { text: 'قيد التجهيز', color: 'bg-cyan-50 text-cyan-700 border-cyan-100' },
         confirmed:  { text: 'مؤكد', color: 'bg-blue-50 text-blue-700 border-blue-100' },
         shipped:   { text: 'مع شركة الشحن', color: 'bg-purple-50 text-purple-700 border-purple-100' },
@@ -316,6 +330,29 @@ export default function OrdersIndex({
             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${conf.color}`}>
                 {conf.text}
             </span>
+        );
+    };
+
+    const renderStatusSelect = (order) => {
+        const conf = statusConfig[order.status] || { color: 'bg-gray-50 text-gray-700 border-gray-200' };
+        const isUpdating = updatingStatusId === order.id;
+        return (
+            <select
+                value={order.status}
+                disabled={isUpdating}
+                onChange={(e) => handleSingleStatusChange(order, e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                title="تغيير حالة الطلب"
+                className={`rounded-full text-xs font-bold border px-2.5 py-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-400 transition-opacity ${conf.color} ${isUpdating ? 'opacity-60' : ''}`}
+            >
+                <option value="pending" className="bg-white text-gray-800">قيد الانتظار</option>
+                {order.status === 'processing' && <option value="processing" className="bg-white text-gray-800">قيد التجهيز</option>}
+                <option value="confirmed" className="bg-white text-gray-800">مؤكد</option>
+                <option value="shipped" className="bg-white text-gray-800">مع شركة الشحن</option>
+                <option value="delivered" className="bg-white text-gray-800">تم التسليم</option>
+                <option value="cancelled" className="bg-white text-gray-800">ملغي</option>
+                <option value="fake" className="bg-white text-gray-800">طلب وهمي</option>
+            </select>
         );
     };
 
@@ -463,7 +500,7 @@ export default function OrdersIndex({
                         className={`p-4 rounded-xl border text-right transition-all ${status === 'pending' ? 'bg-yellow-500 text-white border-yellow-500 shadow-md' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
                     >
                         <p className="text-2xl font-bold">{statusCounts.pending}</p>
-                        <p className="text-xs font-medium opacity-80 mt-1">في الانتظار</p>
+                        <p className="text-xs font-medium opacity-80 mt-1">قيد الانتظار</p>
                     </button>
                     <button
                         onClick={() => { setStatus('confirmed'); router.get('/admin/orders', { status: 'confirmed', search, date_from: dateFrom, date_to: dateTo, product_id: productId, per_page: perPage }); }}
@@ -902,7 +939,7 @@ export default function OrdersIndex({
                                                 {order.governorate}
                                             </td>
                                             <td className="px-4 py-4 space-y-1">
-                                                <div>{getStatusBadge(order.status)}</div>
+                                                <div>{renderStatusSelect(order)}</div>
                                                 <div>{getPaymentBadge(order)}</div>
                                                 {order.whatsapp_status && order.whatsapp_status !== 'none' && (
                                                     <div>
@@ -1044,7 +1081,7 @@ export default function OrdersIndex({
                                         </div>
                                         <div className="flex items-center gap-1.5 flex-wrap justify-end">
                                             {getPaymentBadge(order)}
-                                            {getStatusBadge(order.status)}
+                                            {renderStatusSelect(order)}
                                         </div>
                                     </div>
                                     <div className="text-sm space-y-1.5 text-gray-600">
@@ -1311,6 +1348,7 @@ export default function OrdersIndex({
                             className="px-2.5 py-2 rounded-xl text-xs font-bold bg-gray-800 text-white border border-gray-700 focus:outline-none cursor-pointer"
                         >
                             <option value="" disabled>🔄 تغيير الحالة إلى...</option>
+                            <option value="pending">قيد الانتظار</option>
                             <option value="confirmed">مؤكد</option>
                             <option value="shipped">مع شركة الشحن</option>
                             <option value="delivered">تم التسليم</option>

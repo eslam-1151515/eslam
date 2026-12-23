@@ -58,6 +58,11 @@ class CheckoutController extends Controller
             ]);
         }
 
+        $freeShippingConfig = app(\App\Services\FreeShippingService::class)->getConfig($tenant, $activeCurrency);
+        $freeShippingEnabled = $freeShippingConfig['free_shipping_enabled'];
+        $freeShippingThreshold = $freeShippingConfig['free_shipping_threshold'];
+        $freeShippingThresholdActive = $freeShippingConfig['free_shipping_threshold_active'];
+
         return view('shop.checkout', compact(
             'tenant',
             'theme',
@@ -70,7 +75,10 @@ class CheckoutController extends Controller
             'vatEnabled',
             'vatRate',
             'countryCode',
-            'gatewaySupportedCurrencies'
+            'gatewaySupportedCurrencies',
+            'freeShippingEnabled',
+            'freeShippingThreshold',
+            'freeShippingThresholdActive'
         ));
     }
 
@@ -221,7 +229,11 @@ class CheckoutController extends Controller
             $customerCurrency = in_array($requestedCurrency, $enabledCurrencies, true) ? $requestedCurrency : $baseCurrency;
             $exchangeRate = $currencyService->getRate($baseCurrency, $customerCurrency, $tenant);
 
-            $shippingCostBase = $hasNonFreeShipping ? (float) $governorate->price : 0.0;
+            $taxableAmount = max(0, $subtotal - $discount);
+            $qualifiesFreeShipping = app(\App\Services\FreeShippingService::class)
+                ->qualifiesForFreeShipping($taxableAmount, $tenant, $customerCurrency);
+
+            $shippingCostBase = ($hasNonFreeShipping && !$qualifiesFreeShipping) ? (float) $governorate->price : 0.0;
             $shippingCost = $shippingCostBase > 0
                 ? (float) $currencyService->convert($shippingCostBase, $baseCurrency, $customerCurrency, $tenant)
                 : 0.0;
@@ -232,7 +244,6 @@ class CheckoutController extends Controller
 
             $vatEnabled = (bool) ($tenant?->vat_enabled ?? false);
             $vatRate = $vatEnabled ? (float) ($tenant?->vat_rate ?? 15.00) : 0.0;
-            $taxableAmount = max(0, $subtotal - $discount);
             $vatAmount = $vatEnabled
                 ? (float) $currencyService->roundAmount($taxableAmount * ($vatRate / 100), $customerCurrency)
                 : 0.0;

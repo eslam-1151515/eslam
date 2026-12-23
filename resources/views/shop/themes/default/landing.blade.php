@@ -1642,7 +1642,8 @@
                         </div>
 
                         <!-- Invoice / Summary Card -->
-                        <div class="order-invoice-card" id="order-invoice-card" style="margin-top: 1.5rem; margin-bottom: 1rem;">
+                        <div id="lp-free-shipping-bar" style="display:none; margin-top: 1.25rem;"></div>
+                        <div class="order-invoice-card" id="order-invoice-card" style="margin-top: 1rem; margin-bottom: 1rem;">
                             <h4 class="invoice-title">ملخص حساب الفاتورة</h4>
                             <div class="invoice-row">
                                 <span>السعر:</span>
@@ -1901,14 +1902,41 @@
             updateInvoiceTotal();
         }
 
+        window.lpFreeShippingEnabled = @json($freeShippingEnabled ?? false);
+        window.lpFreeShippingThreshold = Number(@json($freeShippingThresholdActive ?? 0));
+
         function updateInvoiceTotal() {
             const subtotalVal = parseFloat(window.selectedTierPrice !== null ? window.selectedTierPrice : window.productPrice);
+            const qualifiesFree = window.lpFreeShippingEnabled && window.lpFreeShippingThreshold > 0 && subtotalVal >= window.lpFreeShippingThreshold;
+
+            const fsBar = document.getElementById('lp-free-shipping-bar');
+            if (fsBar) {
+                if (!window.lpFreeShippingEnabled || window.lpFreeShippingThreshold <= 0 || window.productShippingType === 'free') {
+                    fsBar.innerHTML = '';
+                    fsBar.style.display = 'none';
+                } else {
+                    const remaining = Math.max(0, window.lpFreeShippingThreshold - subtotalVal);
+                    const pct = Math.min(100, Math.max(0, Math.round((subtotalVal / window.lpFreeShippingThreshold) * 100)));
+                    fsBar.style.display = 'block';
+                    if (qualifiesFree) {
+                        fsBar.innerHTML = `<div style="background:linear-gradient(135deg,#ecfdf5,#d1fae5);border:1px solid #6ee7b7;border-radius:12px;padding:10px 12px;font-size:0.86rem;color:#065f46;font-weight:700;">
+                            <div style="margin-bottom:6px;">🎉 مبروك! حصلت على <strong>شحن مجاني</strong> تلقائياً</div>
+                            <div style="width:100%;height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="width:100%;height:100%;background:#10b981;border-radius:999px;"></div></div>
+                        </div>`;
+                    } else {
+                        fsBar.innerHTML = `<div style="background:linear-gradient(135deg,#f8fafc,#eef2ff);border:1px solid #c7d2fe;border-radius:12px;padding:10px 12px;font-size:0.86rem;color:#1e293b;font-weight:600;">
+                            <div style="margin-bottom:6px;">🚚 أضف بقيمة <strong style="color:#4f46e5;">${fmtLanding(remaining)}</strong> فقط للحصول على <strong>شحن مجاني!</strong></div>
+                            <div style="width:100%;height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#4f46e5,#7c3aed);border-radius:999px;"></div></div>
+                        </div>`;
+                    }
+                }
+            }
             
             let shippingText = '';
             let shippingVal = 0;
 
-            if (window.productShippingType === 'free') {
-                shippingText = 'شحن مجاني';
+            if (window.productShippingType === 'free' || qualifiesFree) {
+                shippingText = qualifiesFree && window.productShippingType !== 'free' ? 'شحن مجاني 🎉' : 'شحن مجاني';
                 shippingVal = 0;
             } else {
                 if (!window.hasSelectedGovernorate) {

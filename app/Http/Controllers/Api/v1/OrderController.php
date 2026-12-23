@@ -349,7 +349,9 @@ class OrderController extends Controller
             if (array_key_exists('shipping_cost', $validated) && $validated['shipping_cost'] !== null) {
                 $shippingCost = (int) round((float) $validated['shipping_cost']);
             } elseif ($governorateModel && ($hasNonFreeShipping || $hasExternalOnlyItem)) {
-                $shippingCost = (int) $governorateModel->price;
+                $netSubtotal = max(0, (float) $subtotal - (float) $discount);
+                $qualifiesFreeShipping = app(\App\Services\FreeShippingService::class)->qualifiesForFreeShipping($netSubtotal, $tenant);
+                $shippingCost = $qualifiesFreeShipping ? 0 : (int) $governorateModel->price;
             } else {
                 $shippingCost = 0;
             }

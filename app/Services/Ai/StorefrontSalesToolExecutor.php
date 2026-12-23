@@ -265,6 +265,13 @@ class StorefrontSalesToolExecutor
                 ->get();
 
             $lines = [];
+            $freeShipSvc = app(\App\Services\FreeShippingService::class);
+            if ($freeShipSvc->isEnabled($tenant)) {
+                $threshold = (int) round($freeShipSvc->getThresholdInCurrency($tenant, $currency));
+                if ($threshold > 0) {
+                    $lines[] = "عرض الشحن المجاني التلقائي: شحن مجاني لأي طلب بقيمة {$threshold} {$symbol} فأكثر.";
+                }
+            }
             if (!empty($categories)) {
                 $lines[] = 'الأقسام: ' . implode('، ', $categories);
             }
@@ -920,8 +927,11 @@ class StorefrontSalesToolExecutor
             }
         }
 
+        $netSubtotal = max(0, (float) $subtotal - (float) $discount);
+        $freeShipSvc = app(\App\Services\FreeShippingService::class);
+        $qualifiesFreeShipping = $freeShipSvc->qualifiesForFreeShipping($netSubtotal, $tenant, $dialectMeta['currency']);
         $shippingCost = 0;
-        if ($built['has_non_free_shipping'] && $governorate) {
+        if ($built['has_non_free_shipping'] && !$qualifiesFreeShipping && $governorate) {
             $shippingCost = (int) round((float) $governorate->price);
         }
 
@@ -934,7 +944,9 @@ class StorefrontSalesToolExecutor
             'coupon_code' => $appliedCoupon,
             'governorate' => $governorate?->name,
             'shipping_cost' => $shippingCost,
-            'shipping_is_free' => !$built['has_non_free_shipping'],
+            'shipping_is_free' => !$built['has_non_free_shipping'] || $qualifiesFreeShipping,
+            'free_shipping_threshold' => $freeShipSvc->isEnabled($tenant) ? (int) round($freeShipSvc->getThresholdInCurrency($tenant, $dialectMeta['currency'])) : 0,
+            'amount_remaining_for_free_shipping' => (int) round($freeShipSvc->getAmountRemaining($netSubtotal, $tenant, $dialectMeta['currency'])),
             'total' => $total,
             'currency' => $dialectMeta['currency'],
             'currency_symbol' => $dialectMeta['currency_symbol'],
@@ -1184,7 +1196,10 @@ class StorefrontSalesToolExecutor
             $couponCode = null;
         }
 
-        $shippingCost = $built['has_non_free_shipping'] ? (int) round((float) $governorate->price) : 0;
+        $netSubtotal = max(0, (float) $subtotal - (float) $discount);
+        $qualifiesFreeShipping = app(\App\Services\FreeShippingService::class)
+            ->qualifiesForFreeShipping($netSubtotal, $tenant, $dialectMeta['currency']);
+        $shippingCost = ($built['has_non_free_shipping'] && !$qualifiesFreeShipping) ? (int) round((float) $governorate->price) : 0;
         $total = max(0, (int) round($subtotal - $discount + $shippingCost));
 
         // منع التكرار خلال 60 ثانية

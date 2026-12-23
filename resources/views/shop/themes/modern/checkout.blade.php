@@ -535,6 +535,8 @@
 
                     <hr class="divider">
 
+                    <div id="bladeCheckoutFreeShippingBar" style="display:none; margin-bottom: 12px;"></div>
+
                     <div class="summary-row">
                         <span>السعر</span>
                         <span id="summary-subtotal">—</span>
@@ -950,6 +952,38 @@ function hasCalculatedShipping() {
     return cartItems.some(item => item.shipping_type && item.shipping_type !== 'free');
 }
 
+const freeShippingEnabled = @json($freeShippingEnabled ?? false);
+const freeShippingThresholdActive = Number(@json($freeShippingThresholdActive ?? 0));
+
+function renderBladeFreeShippingBar(taxable, hasCalc) {
+    const el = document.getElementById('bladeCheckoutFreeShippingBar');
+    if (!el) return;
+    if (!freeShippingEnabled || freeShippingThresholdActive <= 0 || !hasCalc) {
+        el.innerHTML = '';
+        el.style.display = 'none';
+        return;
+    }
+    const threshold = freeShippingThresholdActive;
+    const remaining = Math.max(0, threshold - taxable);
+    const percent = Math.min(100, Math.max(0, Math.round((taxable / threshold) * 100)));
+    const qualified = taxable >= threshold;
+    el.style.display = 'block';
+    if (qualified) {
+        el.innerHTML = `<div style="background:linear-gradient(135deg,#ecfdf5,#d1fae5);border:1px solid #6ee7b7;border-radius:12px;padding:10px 12px;font-size:0.86rem;color:#065f46;font-weight:700;">
+            <div style="margin-bottom:6px;">🎉 مبروك! حصلت على <strong>شحن مجاني</strong> تلقائياً</div>
+            <div style="width:100%;height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="width:100%;height:100%;background:#10b981;border-radius:999px;"></div></div>
+        </div>`;
+    } else {
+        el.innerHTML = `<div style="background:linear-gradient(135deg,#f8fafc,#eef2ff);border:1px solid #c7d2fe;border-radius:12px;padding:10px 12px;font-size:0.86rem;color:#1e293b;font-weight:600;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                <span>🚚 أضف بقيمة <strong style="color:#4f46e5;">${fmt(remaining)}</strong> فقط للحصول على <strong>شحن مجاني!</strong></span>
+                <a href="/shop/products.html" style="font-size:0.75rem;font-weight:800;color:#4f46e5;text-decoration:none;background:#fff;border:1px solid #c7d2fe;padding:2px 8px;border-radius:6px;">أكمل طلبك ←</a>
+            </div>
+            <div style="width:100%;height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="width:${percent}%;height:100%;background:linear-gradient(90deg,#4f46e5,#7c3aed);border-radius:999px;transition:width 0.35s ease;"></div></div>
+        </div>`;
+    }
+}
+
 // ─── Render order summary totals ─────────────────────────────────────────────
 function renderSummary() {
     const subtotal = cartItems.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0);
@@ -958,24 +992,31 @@ function renderSummary() {
     const isGovSelected = govSel && govSel.value !== '';
 
     const taxable = Math.max(0, subtotal - appliedDiscount);
+    const qualifiesFree = freeShippingEnabled && freeShippingThresholdActive > 0 && taxable >= freeShippingThresholdActive;
+    renderBladeFreeShippingBar(taxable, hasCalc);
+
     const vatAmount = vatEnabled ? roundCurr(taxable * (vatRate / 100), activeCurrency) : 0;
     const vatEl = document.getElementById('summary-vat');
     if (vatEl) vatEl.textContent = fmt(vatAmount);
 
-    let shippingText = '';
+    let shippingHtml = '';
     let totalVal = taxable + vatAmount;
 
-    if (!hasCalc) {
-        shippingText = 'مجاني';
+    if (!hasCalc || qualifiesFree) {
+        if (qualifiesFree && hasCalc && isGovSelected && shippingCost > 0) {
+            shippingHtml = `<span style="text-decoration:line-through;color:#94a3b8;font-size:0.82rem;margin-left:6px;">${fmt(shippingCost)}</span><span style="color:#16a34a;font-weight:800;">مجاني 🎉</span>`;
+        } else {
+            shippingHtml = qualifiesFree ? 'مجاني 🎉' : 'مجاني';
+        }
     } else if (!isGovSelected) {
-        shippingText = 'غير محدد';
+        shippingHtml = 'غير محدد';
     } else {
-        shippingText = shippingCost > 0 ? fmt(shippingCost) : 'مجاني';
+        shippingHtml = shippingCost > 0 ? fmt(shippingCost) : 'مجاني';
         totalVal += shippingCost;
     }
 
     document.getElementById('summary-subtotal').textContent = fmt(subtotal);
-    document.getElementById('summary-shipping').textContent = shippingText;
+    document.getElementById('summary-shipping').innerHTML = shippingHtml;
     document.getElementById('summary-total').textContent    = fmt(totalVal);
 }
 

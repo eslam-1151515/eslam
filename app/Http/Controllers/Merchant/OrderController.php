@@ -538,9 +538,18 @@ class OrderController extends Controller
         $oldStatus = $order->status;
         $newStatus = $validated['status'];
 
+        if ($oldStatus === $newStatus && !$request->filled('notes')) {
+            return redirect()->back()->with('success', 'تم تحديث حالة الطلب بنجاح ✓');
+        }
+
         // لو تحولت الحالة إلى ملغي أو طلب وهمي ولم تكن كذلك من قبل → استرجاع المخزون
         if (in_array($newStatus, ['cancelled', 'fake']) && !in_array($oldStatus, ['cancelled', 'fake'])) {
             $this->restoreOrderStock($order);
+        }
+
+        // لو تم إعادة تفعيل طلب كان ملغي أو وهمي لحالة فعالة → إعادة خصم المخزون
+        if (!in_array($newStatus, ['cancelled', 'fake']) && in_array($oldStatus, ['cancelled', 'fake'])) {
+            $this->deductOrderStock($order);
         }
 
         // إلغاء الشحنة مع شركة الشحن تلقائياً عند إلغاء الطلب
@@ -642,6 +651,36 @@ class OrderController extends Controller
                     'quantity'    => $qty,
                     'type'        => 'in',
                     'description' => 'استرجاع مخزون بسبب إلغاء الطلب #' . ($order->reference_number ?: $order->id),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * إعادة خصم كميات المخزون عند إعادة تفعيل طلب ملغي أو وهمي
+     */
+    protected function deductOrderStock(Order $order): void
+    {
+        if (empty($order->items) || !is_array($order->items)) {
+            return;
+        }
+
+        foreach ($order->items as $item) {
+            $product = Product::find($item['id'] ?? null);
+            if ($product) {
+                $qty = (int) ($item['quantity'] ?? $item['qty'] ?? 1);
+                $selectedSize  = $item['selectedSize']  ?? null;
+                $selectedColor = $item['selectedColor'] ?? null;
+                $options       = is_array($item['options'] ?? null) ? $item['options'] : [];
+
+                $product->decrementVariantStock($qty, $selectedSize, $selectedColor, $options);
+
+                StockMovement::create([
+                    'tenant_id'   => $product->tenant_id,
+                    'product_id'  => $product->id,
+                    'quantity'    => $qty,
+                    'type'        => 'out',
+                    'description' => 'إعادة خصم مخزون بسبب إعادة تفعيل الطلب #' . ($order->reference_number ?: $order->id),
                 ]);
             }
         }
@@ -904,19 +943,33 @@ class OrderController extends Controller
         $newStatus = $request->status;
 
         foreach ($orders as $order) {
-            if ($newStatus === 'cancelled' || $newStatus === 'fake') {
-                if ($order->status !== 'cancelled' && $order->status !== 'fake') {
+            $oldStatus = $order->status;
+            if ($oldStatus === $newStatus) {
+                continue;
+            }
+
+            if (in_array($newStatus, ['cancelled', 'fake'])) {
+                if (!in_array($oldStatus, ['cancelled', 'fake'])) {
                     $this->restoreOrderStock($order);
                 }
                 if ($newStatus === 'cancelled') {
                     $this->cancelShipmentIfDispatched($order);
                 }
+            } else {
+                if (in_array($oldStatus, ['cancelled', 'fake'])) {
+                    $this->deductOrderStock($order);
+                }
             }
+
             $order->update(['status' => $newStatus]);
+
+            if (in_array($newStatus, ['confirmed', 'shipped'])) {
+                $this->handleAutoDispatchShipping($order);
+            }
         }
 
         $statusTitles = [
-            'pending' => 'في الانتظار',
+            'pending' => 'قيد الانتظار',
             'processing' => 'قيد التجهيز',
             'confirmed' => 'مؤكد',
             'shipped' => 'مع شركة الشحن',
