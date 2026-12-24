@@ -1104,7 +1104,7 @@ export default function OrdersIndex({
                                                     </button>
                                                 )}
                                             </div>
-                                            <span className="font-bold text-indigo-600 shrink-0">{formatCurrency(order.total)}</span>
+                                            <span className="font-bold text-indigo-600 shrink-0">{formatCurrency(order.total, order.currency || baseCurrency)}</span>
                                         </div>
                                         <div className="flex justify-between text-xs">
                                             <span className="font-mono" dir="ltr">

@@ -247,6 +247,7 @@ export default function OrderShow({ order, productsList = [], governoratesList =
 
     const orderCurrency = order.currency || 'EGP';
     const baseCurrency = order.base_currency || orderCurrency;
+    const currencySymbol = ({ EGP: 'ج.م', SAR: 'ر.س', USD: '$' })[(orderCurrency || 'EGP').toUpperCase()] || orderCurrency;
 
     const formatCurrency = (amount, currencyCode = orderCurrency) => {
         const num = Number(amount || 0);
@@ -1361,7 +1362,7 @@ ${totalsBlock}${shippingBlock}`;
 
                                         <div>
                                             <label className="block text-xs font-semibold text-gray-700 mb-1">
-                                                تكلفة الشحن والتوصيل (ج.م) <span className="text-red-500">*</span>
+                                                تكلفة الشحن والتوصيل ({currencySymbol}) <span className="text-red-500">*</span>
                                             </label>
                                             <input
                                                 type="number"
@@ -1422,7 +1423,7 @@ ${totalsBlock}${shippingBlock}`;
                                                 <option value="">+ إضافة منتج آخر للطلب...</option>
                                                 {productsList.map((p) => (
                                                     <option key={p.id} value={p.id}>
-                                                        {p.name} ({p.price} ج.م)
+                                                        {p.name} ({formatCurrency(p.price, baseCurrency)})
                                                     </option>
                                                 ))}
                                             </select>
@@ -1471,7 +1472,7 @@ ${totalsBlock}${shippingBlock}`;
                                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
                                                     <div>
                                                         <label className="block text-[11px] font-semibold text-gray-500 mb-0.5">
-                                                            السعر الفردي (ج.م)
+                                                            السعر الفردي ({currencySymbol})
                                                         </label>
                                                         <input
                                                             type="number"
