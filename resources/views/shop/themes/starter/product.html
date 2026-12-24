@@ -192,8 +192,9 @@
       }
 
       .bundle-option {
-        padding: 10px 10px !important;
-        gap: 6px 10px !important;
+        padding: 9px 10px !important;
+        gap: 8px !important;
+        flex-wrap: nowrap !important;
       }
 
       .variant-group {
@@ -362,6 +363,7 @@
       box-sizing: border-box !important;
       width: 100% !important;
       max-width: 100% !important;
+      flex-wrap: nowrap !important;
     }
     
     /* Variant Attribute Selector Tiles */
@@ -1513,14 +1515,14 @@
         <div style="margin: 16px 0; width: 100%; box-sizing: border-box;">
           <label style="display: block; font-weight: 700; margin-bottom: 8px; font-size: 1rem; color: #111827;">اختر العرض المناسب لك</label>
           <div style="display: flex; flex-direction: column; gap: 8px; width: 100%;">
-            <label class="bundle-option" style="border: 2px solid #2563eb; background: #eff6ff; padding: 10px 14px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; transition: all 0.2s; box-sizing: border-box; width: 100%;">
-              <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto;">
-                <input type="radio" name="bundle_tier" value="1" data-price="${rawBase}" checked onchange="updateBundleSelection(this)" style="width: 18px; height: 18px; accent-color: #2563eb; flex-shrink: 0;">
-                <span style="font-weight: 700; font-size: 0.95rem; color: #111827; white-space: nowrap;">قطعة واحدة</span>
+            <label class="bundle-option" style="border: 2px solid #2563eb; background: #eff6ff; padding: 10px 12px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: nowrap; gap: 8px; transition: all 0.2s; box-sizing: border-box; width: 100%;">
+              <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 0;">
+                <input type="radio" name="bundle_tier" value="1" data-price="${rawBase}" checked onchange="updateBundleSelection(this)" style="width: 17px; height: 17px; accent-color: #2563eb; flex-shrink: 0;">
+                <span style="font-weight: 700; font-size: 0.9rem; color: #111827; white-space: nowrap;">قطعة واحدة</span>
               </div>
-              <div style="text-align: left; flex-shrink: 0;">
-                <div style="font-weight: bold; color: #2563eb; font-size: 1.05rem;">${BirdCart.formatEGP(basePrice)}</div>
-                ${basePriceBefore > basePrice ? `<div style="font-size: 0.8rem; color: #6b7280; text-decoration: line-through;">بدلاً من ${BirdCart.formatEGP(basePriceBefore)}</div>` : ''}
+              <div style="text-align: left; flex-shrink: 0; white-space: nowrap;">
+                <div style="font-weight: 800; color: #2563eb; font-size: 1rem; line-height: 1.25;">${BirdCart.formatEGP(basePrice)}</div>
+                ${basePriceBefore > basePrice ? `<div style="font-size: 0.75rem; color: #6b7280; text-decoration: line-through; line-height: 1.2;">بدلاً من ${BirdCart.formatEGP(basePriceBefore)}</div>` : ''}
               </div>
             </label>
       `;
@@ -1535,17 +1537,17 @@
         const totalSavings = Math.max(0, oldTotalPrice - tierTotal);
 
         html += `
-            <label class="bundle-option" style="border: 2px solid #e5e7eb; background: transparent; padding: 10px 14px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; transition: all 0.2s; box-sizing: border-box; width: 100%;">
-              <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto;">
-                <input type="radio" name="bundle_tier" value="${minQty}" data-price="${tierTotalBase}" onchange="updateBundleSelection(this)" style="width: 18px; height: 18px; accent-color: #2563eb; flex-shrink: 0;">
-                <div style="display: flex; flex-direction: column; min-width: 0;">
-                  <span style="font-weight: 700; font-size: 0.95rem; color: #111827;">${minQty} قطع (${BirdCart.formatEGP(unitPriceAfter)} للقطعة)</span>
-                  ${totalSavings > 0 ? `<span style="font-size: 0.8rem; color: #16a34a; font-weight: 700;">وفر ${BirdCart.formatEGP(totalSavings)}</span>` : ''}
+            <label class="bundle-option" style="border: 2px solid #e5e7eb; background: transparent; padding: 10px 12px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: nowrap; gap: 8px; transition: all 0.2s; box-sizing: border-box; width: 100%;">
+              <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 0;">
+                <input type="radio" name="bundle_tier" value="${minQty}" data-price="${tierTotalBase}" onchange="updateBundleSelection(this)" style="width: 17px; height: 17px; accent-color: #2563eb; flex-shrink: 0;">
+                <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
+                  <span style="font-weight: 700; font-size: 0.9rem; color: #111827; line-height: 1.25;">${minQty} قطع <span style="font-weight: 600; font-size: 0.78rem; color: #475569;">(${BirdCart.formatEGP(unitPriceAfter)}/قطعة)</span></span>
+                  ${totalSavings > 0 ? `<span style="font-size: 0.76rem; color: #16a34a; font-weight: 700; line-height: 1.2;">وفر ${BirdCart.formatEGP(totalSavings)}</span>` : ''}
                 </div>
               </div>
-              <div style="text-align: left; flex-shrink: 0;">
-                <div style="font-weight: bold; color: #2563eb; font-size: 1.05rem;">${BirdCart.formatEGP(tierTotal)} <span style="font-size:0.75rem;font-weight:normal;">/ الإجمالي</span></div>
-                ${oldTotalPrice > tierTotal ? `<div style="font-size: 0.8rem; color: #6b7280; text-decoration: line-through;">بدلاً من ${BirdCart.formatEGP(oldTotalPrice)}</div>` : ''}
+              <div style="text-align: left; flex-shrink: 0; white-space: nowrap;">
+                <div style="font-weight: 800; color: #2563eb; font-size: 1rem; line-height: 1.25;">${BirdCart.formatEGP(tierTotal)}</div>
+                ${oldTotalPrice > tierTotal ? `<div style="font-size: 0.75rem; color: #6b7280; text-decoration: line-through; line-height: 1.2;">بدلاً من ${BirdCart.formatEGP(oldTotalPrice)}</div>` : ''}
               </div>
             </label>
         `;
