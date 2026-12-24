@@ -111,7 +111,9 @@ class ConversionApiService
      */
     private static function sendFacebookEvent(ConversionApiPixel $pixel, Order $order, string $eventId, string $ip, string $ua, bool $isTest = false): array
     {
-        $phoneHash = self::hashPhone($order->customer_phone);
+        $currency = self::resolveOrderCurrency($order);
+        $country = self::resolveOrderCountry($order, $currency);
+        $phoneHash = self::hashPhone($order->customer_phone, $country);
         $nameParts = explode(' ', trim($order->customer_name ?? 'عميل'), 2);
         $fnHash = self::hashString($nameParts[0] ?? '');
         $lnHash = self::hashString($nameParts[1] ?? '');
@@ -124,7 +126,7 @@ class ConversionApiService
             'ph'                => array_filter([$phoneHash]),
             'fn'                => array_filter([$fnHash]),
             'ln'                => array_filter([$lnHash]),
-            'country'           => [self::hashString('eg')],
+            'country'           => [self::hashString($country)],
         ];
 
         if ($emailHash) $userData['em'] = [$emailHash];
@@ -149,7 +151,7 @@ class ConversionApiService
             'action_source'    => 'website',
             'user_data'        => $userData,
             'custom_data'      => [
-                'currency'     => 'EGP',
+                'currency'     => $currency,
                 'value'        => (float) $order->total,
                 'content_type' => 'product',
                 'contents'     => $contents,
@@ -185,7 +187,9 @@ class ConversionApiService
      */
     private static function sendTikTokEvent(ConversionApiPixel $pixel, Order $order, string $eventId, string $ip, string $ua, bool $isTest = false): array
     {
-        $phoneHash = self::hashPhone($order->customer_phone);
+        $currency = self::resolveOrderCurrency($order);
+        $country = self::resolveOrderCountry($order, $currency);
+        $phoneHash = self::hashPhone($order->customer_phone, $country);
         $emailHash = !empty($order->customer_email) ? self::hashString($order->customer_email) : null;
 
         $user = [
@@ -213,7 +217,7 @@ class ConversionApiService
             'event_id'    => $eventId,
             'user'        => $user,
             'properties'  => [
-                'currency' => 'EGP',
+                'currency' => $currency,
                 'value'    => (float) $order->total,
                 'contents' => $contents,
             ]
@@ -252,7 +256,9 @@ class ConversionApiService
      */
     private static function sendSnapchatEvent(ConversionApiPixel $pixel, Order $order, string $eventId, string $ip, string $ua, bool $isTest = false): array
     {
-        $phoneHash = self::hashPhone($order->customer_phone);
+        $currency = self::resolveOrderCurrency($order);
+        $country = self::resolveOrderCountry($order, $currency);
+        $phoneHash = self::hashPhone($order->customer_phone, $country);
         $emailHash = !empty($order->customer_email) ? self::hashString($order->customer_email) : null;
 
         $payload = [
@@ -262,7 +268,7 @@ class ConversionApiService
             'timestamp'             => (string) (time() * 1000),
             'event_tag'             => $eventId,
             'price'                 => (float) $order->total,
-            'currency'              => 'EGP',
+            'currency'              => $currency,
             'ip_address'            => $ip,
             'user_agent'            => $ua,
         ];
@@ -287,10 +293,26 @@ class ConversionApiService
         ];
     }
 
+    private static function resolveOrderCurrency(Order $order): string
+    {
+        $currency = strtoupper(trim((string) ($order->currency ?: 'EGP')));
+        return $currency !== '' ? $currency : 'EGP';
+    }
+
+    private static function resolveOrderCountry(Order $order, ?string $currency = null): string
+    {
+        $country = strtolower(trim((string) ($order->ip_country ?: '')));
+        if ($country !== '' && strlen($country) === 2) {
+            return $country;
+        }
+        $curr = $currency ? strtoupper($currency) : self::resolveOrderCurrency($order);
+        return $curr === 'SAR' ? 'sa' : 'eg';
+    }
+
     /**
      * تشفير رقم الهاتف بصيغة E.164 الدولية
      */
-    private static function hashPhone(?string $phone): ?string
+    private static function hashPhone(?string $phone, string $countryCode = 'eg'): ?string
     {
         if (empty($phone)) return null;
 
@@ -298,12 +320,25 @@ class ConversionApiService
         $digits = preg_replace('/[^0-9]/', '', $phone);
         if (empty($digits)) return null;
 
-        // Convert Egyptian numbers to 201xxxxxxxxx
-        if (str_starts_with($digits, '01')) {
-            $digits = '20' . substr($digits, 1);
-        } elseif (str_starts_with($digits, '0020')) {
+        $countryCode = strtolower(trim($countryCode ?: 'eg'));
+
+        if (str_starts_with($digits, '00')) {
             $digits = substr($digits, 2);
-        } elseif (!str_starts_with($digits, '20') && strlen($digits) === 10) {
+        }
+
+        if (str_starts_with($digits, '96605') && strlen($digits) === 13) {
+            $digits = '966' . substr($digits, 4);
+        } elseif (str_starts_with($digits, '9665') && strlen($digits) === 12) {
+            // already E.164 Saudi
+        } elseif (str_starts_with($digits, '05') && strlen($digits) === 10) {
+            $digits = '966' . substr($digits, 1);
+        } elseif ($countryCode === 'sa' && str_starts_with($digits, '5') && strlen($digits) === 9) {
+            $digits = '966' . $digits;
+        } elseif (str_starts_with($digits, '01') && strlen($digits) === 11) {
+            $digits = '20' . substr($digits, 1);
+        } elseif (str_starts_with($digits, '201') && strlen($digits) === 12) {
+            // already E.164 Egypt
+        } elseif ($countryCode === 'eg' && strlen($digits) === 10 && str_starts_with($digits, '1')) {
             $digits = '20' . $digits;
         }
 

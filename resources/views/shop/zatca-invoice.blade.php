@@ -56,6 +56,7 @@
     <div class="meta-grid">
         <div><strong>العميل:</strong> {{ $order->customer_name }}</div>
         <div><strong>الهاتف:</strong> <span dir="ltr">{{ $order->customer_phone }}</span></div>
+        <div><strong>المنطقة / المدينة:</strong> {{ $order->governorate ?: '-' }}</div>
         <div><strong>العنوان:</strong> {{ $order->customer_address }}</div>
         <div><strong>العملة:</strong> {{ $ordCurr }}</div>
     </div>
@@ -74,9 +75,23 @@
                 @php
                     $qty = (int) ($item['quantity'] ?? $item['qty'] ?? 1);
                     $price = (float) ($item['price'] ?? 0);
+                    $itemSize = $item['selectedSize'] ?? $item['size'] ?? null;
+                    $itemColor = $item['selectedColor'] ?? $item['color'] ?? null;
+                    $itemOptions = is_array($item['options'] ?? null) ? $item['options'] : [];
                 @endphp
                 <tr>
-                    <td>{{ $item['name'] ?? 'منتج' }}</td>
+                    <td>
+                        <strong>{{ $item['name'] ?? 'منتج' }}</strong>
+                        @if($itemSize || $itemColor || !empty($itemOptions))
+                            <br><small style="color:#475569;">
+                                @if($itemSize) المقاس: {{ $itemSize }} @endif
+                                @if($itemColor) {{ $itemSize ? ' | ' : '' }}اللون: {{ $itemColor }} @endif
+                                @foreach($itemOptions as $optK => $optV)
+                                    @if($optV) {{ ($itemSize || $itemColor || !$loop->first) ? ' | ' : '' }}{{ $optK }}: {{ $optV }} @endif
+                                @endforeach
+                            </small>
+                        @endif
+                    </td>
                     <td>{{ $qty }}</td>
                     <td>{!! $fmt($price) !!}</td>
                     <td>{!! $fmt($item['total'] ?? ($price * $qty)) !!}</td>

@@ -285,7 +285,11 @@ export default function OrderShow({ order, productsList = [], governoratesList =
     const getCleanWhatsAppPhone = (phone) => {
         if (!phone) return '';
         let cleaned = phone.replace(/[^0-9]/g, '');
-        if (cleaned.startsWith('01')) {
+        if (cleaned.startsWith('00966')) {
+            cleaned = cleaned.substring(2);
+        } else if (cleaned.startsWith('05') && cleaned.length === 10) {
+            cleaned = '966' + cleaned.substring(1);
+        } else if (cleaned.startsWith('01')) {
             cleaned = '20' + cleaned.substring(1);
         }
         return cleaned;
@@ -323,11 +327,12 @@ export default function OrderShow({ order, productsList = [], governoratesList =
         if (shipping > 0) {
             totalsBlock += `\nرسوم التوصيل: ${shipping}`;
         }
-        totalsBlock += `\nالاجمالي: ${total} ج.م`;
+        totalsBlock += `\nالاجمالي: ${formatCurrency(total, orderData.currency || orderCurrency)}`;
 
         let shippingLines = [];
         if (orderData.governorate) {
-            shippingLines.push(`المحافظة: ${orderData.governorate}`);
+            const regionLabel = ((orderData.currency || orderCurrency) === 'SAR') ? 'المنطقة' : 'المحافظة';
+            shippingLines.push(`${regionLabel}: ${orderData.governorate}`);
         }
         if (orderData.customer_address) {
             shippingLines.push(`العنوان: ${orderData.customer_address}`);

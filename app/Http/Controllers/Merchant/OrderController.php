@@ -350,13 +350,25 @@ class OrderController extends Controller
                 ];
             });
 
-        $governoratesList = [
-            'القاهرة', 'الجيزة', 'الإسكندرية', 'الدقهلية', 'البحر الأحمر', 'البحيرة',
-            'الفيوم', 'الغربية', 'الإسماعيلية', 'المنوفية', 'المنيا', 'القليوبية',
-            'الوادي الجديد', 'السويس', 'أسوان', 'أسيوط', 'بني سويف', 'بورسعيد',
-            'دمياط', 'الشرقية', 'جنوب سيناء', 'كفر الشيخ', 'مطروح', 'الأقصر',
-            'قنا', 'شمال سيناء', 'سوهـاج'
-        ];
+        $governoratesList = \App\Models\ShippingGovernorate::where('tenant_id', $order->tenant_id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->pluck('name')
+            ->toArray();
+
+        if (empty($governoratesList)) {
+            $governoratesList = [
+                'القاهرة', 'الجيزة', 'الإسكندرية', 'الدقهلية', 'البحر الأحمر', 'البحيرة',
+                'الفيوم', 'الغربية', 'الإسماعيلية', 'المنوفية', 'المنيا', 'القليوبية',
+                'الوادي الجديد', 'السويس', 'أسوان', 'أسيوط', 'بني سويف', 'بورسعيد',
+                'دمياط', 'الشرقية', 'جنوب سيناء', 'كفر الشيخ', 'مطروح', 'الأقصر',
+                'قنا', 'شمال سيناء', 'سوهاج'
+            ];
+        }
+
+        if (!empty($order->governorate) && !in_array($order->governorate, $governoratesList, true)) {
+            array_unshift($governoratesList, $order->governorate);
+        }
 
         $cleanPhone = static::normalizeCustomerPhone($order->customer_phone);
         $duplicateOrders = collect();
@@ -1116,8 +1128,21 @@ class OrderController extends Controller
      */
     public static function normalizeCustomerPhone(?string $phone): string
     {
-        $clean = preg_replace('/[^\d]/', '', (string)$phone);
-        if (str_starts_with($clean, '00201')) {
+        $raw = str_replace(
+            ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩', '۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'],
+            ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'],
+            (string) $phone
+        );
+        $clean = preg_replace('/[^\d]/', '', $raw);
+        if (str_starts_with($clean, '0096605') && strlen($clean) === 15) {
+            $clean = '0' . substr($clean, 6);
+        } elseif (str_starts_with($clean, '009665') && strlen($clean) === 14) {
+            $clean = '0' . substr($clean, 5);
+        } elseif (str_starts_with($clean, '96605') && strlen($clean) === 13) {
+            $clean = '0' . substr($clean, 4);
+        } elseif (str_starts_with($clean, '9665') && strlen($clean) === 12) {
+            $clean = '0' . substr($clean, 3);
+        } elseif (str_starts_with($clean, '00201')) {
             $clean = '0' . substr($clean, 4);
         } elseif (str_starts_with($clean, '201')) {
             $clean = '0' . substr($clean, 2);
@@ -1139,7 +1164,13 @@ class OrderController extends Controller
         }
 
         $variations = [$raw, $clean];
-        if (strlen($clean) === 11 && str_starts_with($clean, '01')) {
+        if (strlen($clean) === 10 && str_starts_with($clean, '05')) {
+            $short = substr($clean, 1); // 5xxxxxxxx
+            $variations[] = $short;
+            $variations[] = '966' . $short;
+            $variations[] = '+966' . $short;
+            $variations[] = '00966' . $short;
+        } elseif (strlen($clean) === 11 && str_starts_with($clean, '01')) {
             $short = substr($clean, 1); // 10...
             $variations[] = $short;
             $variations[] = '2' . $clean; // 2010...

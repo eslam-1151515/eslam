@@ -489,4 +489,213 @@ class ApiV1WebhookTest extends TestCase
         ])->assertStatus(422)
           ->assertJsonPath('success', false);
     }
+
+    public function test_api_v1_saudi_messenger_bot_full_payload_currency_phone_codes_and_deduplication(): void
+    {
+        $saTenant = Tenant::create([
+            'uuid' => 'saudi-tenant-api-test-uuid',
+            'name' => 'ديجا سعودي',
+            'slug' => 'deja-saudi-test',
+            'country_code' => 'SA',
+            'base_currency' => 'SAR',
+            'enabled_currencies' => ['SAR'],
+            'is_active' => true,
+            'trial_ends_at' => now()->addMonth(),
+        ]);
+
+        $saKey = ApiKey::generate($saTenant->id, 'Saudi Bot');
+
+        $category = Category::create([
+            'tenant_id' => $saTenant->id,
+            'name' => 'حجاب',
+            'name_ar' => 'حجاب',
+        ]);
+
+        $product = Product::create([
+            'tenant_id' => $saTenant->id,
+            'category_id' => $category->id,
+            'name' => 'طرحة ( طباقيه ) كابتشوه 3×1 فاخر',
+            'price' => 69,
+            'price_before' => 75,
+            'price_after' => 69,
+            'stock' => 300,
+            'shipping_type' => 'free',
+            'custom_variants' => [
+                ['name' => 'الكود', 'values' => ['كود 8', 'كود 51', 'كود 85']],
+            ],
+            'variants_stock' => [
+                ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 8'], 'price' => null, 'qty' => '100'],
+                ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 51'], 'price' => null, 'qty' => '100'],
+                ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 85'], 'price' => null, 'qty' => '100'],
+            ],
+        ]);
+
+        $payload = [
+            'source' => 'messenger_bot',
+            'bot_order_id' => 101,
+            'external_order_id' => 'messenger_bot_101',
+            'page_id' => '1580884948432329',
+            'page_name' => 'ديجا سعودي',
+            'fb_account_name' => 'حساب عميلة فيسبوك',
+            'sender_id' => '123456789',
+            'customer_name' => 'سارة العتيبي',
+            'customer_phone' => '+966512345678',
+            'secondary_phone' => '0599887766',
+            'phones' => ['+966512345678', '0599887766'],
+            'governorate' => 'جدة',
+            'customer_address' => 'حي النرجس، شارع الملك فهد',
+            'payment_method' => 'cod',
+            'shipping_cost' => 0,
+            'use_store_price' => false,
+            'notes' => 'ملاحظات الطلب',
+            'quantity' => 2,
+            'codes' => ['51', '85'],
+            'products_price' => 199,
+            'shipping_price' => 0,
+            'total_price' => 199,
+            'is_test' => false,
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'name' => 'الطبقية كابتشوه 3×1 (2 قطع)',
+                    'price' => 99.5,
+                    'qty' => 2,
+                    'selectedSize' => null,
+                    'selectedColor' => null,
+                    'options' => ['الكود' => 'ق1: كود 51 | ق2: كود 85'],
+                    'piecesSelections' => [
+                        ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 51']],
+                        ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 85']],
+                    ],
+                ],
+            ],
+        ];
+
+        $response = $this->withHeaders([
+            'X-API-Key' => $saKey->key,
+        ])->postJson('http://deja-saudi-test.fastorder.test/api/v1/webhooks/orders', $payload);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message', 'تم تسجيل الطلب بنجاح')
+            ->assertJsonPath('data.customer_phone', '0512345678')
+            ->assertJsonPath('data.governorate', 'جدة')
+            ->assertJsonPath('data.shipping_cost', 0)
+            ->assertJsonPath('data.subtotal', 199)
+            ->assertJsonPath('data.total', 199)
+            ->assertJsonPath('data.currency', 'SAR')
+            ->assertJsonPath('data.base_currency', 'SAR')
+            ->assertJsonPath('data.ip_country', 'sa');
+
+        $ref = $response->json('reference_number');
+        $orderId = $response->json('data.id');
+        $this->assertNotEmpty($ref);
+        $this->assertSame($ref, $response->json('data.reference_number'));
+
+        $order = Order::withoutGlobalScopes()->findOrFail($orderId);
+        $this->assertEquals(['الكود' => 'ق1: كود 51 | ق2: كود 85'], $order->items[0]['options']);
+        $this->assertStringContainsString('0599887766', $order->notes);
+
+        $product->refresh();
+        $this->assertEquals(298, $product->stock);
+        $this->assertEquals(100, $product->variants_stock[0]['qty']); // كود 8 untouched
+        $this->assertEquals(99, $product->variants_stock[1]['qty']);  // كود 51 decremented
+        $this->assertEquals(99, $product->variants_stock[2]['qty']);  // كود 85 decremented
+
+        // Duplicate submission returns 200 with duplicate flag and same reference number
+        $dupResponse = $this->withHeaders([
+            'X-API-Key' => $saKey->key,
+        ])->postJson('http://deja-saudi-test.fastorder.test/api/v1/webhooks/orders', $payload);
+
+        $dupResponse->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('duplicate', true)
+            ->assertJsonPath('reference_number', $ref);
+
+        $this->assertEquals(1, Order::withoutGlobalScopes()->where('tenant_id', $saTenant->id)->count());
+    }
+
+    public function test_api_v1_saudi_top_level_codes_fallback_and_leading_zero_normalization(): void
+    {
+        $saTenant = Tenant::create([
+            'uuid' => 'saudi-tenant-codes-test-uuid',
+            'name' => 'ديجا سعودي أكواد',
+            'slug' => 'deja-saudi-codes',
+            'country_code' => 'SA',
+            'base_currency' => 'SAR',
+            'enabled_currencies' => ['SAR'],
+            'is_active' => true,
+            'trial_ends_at' => now()->addMonth(),
+        ]);
+
+        $saKey = ApiKey::generate($saTenant->id, 'Saudi Codes Bot');
+
+        $category = Category::create([
+            'tenant_id' => $saTenant->id,
+            'name' => 'حجاب',
+            'name_ar' => 'حجاب',
+        ]);
+
+        $product = Product::create([
+            'tenant_id' => $saTenant->id,
+            'category_id' => $category->id,
+            'name' => 'طرحة كابتشوه 3×1',
+            'price' => 69,
+            'price_before' => 75,
+            'price_after' => 69,
+            'stock' => 200,
+            'shipping_type' => 'free',
+            'custom_variants' => [
+                ['name' => 'الكود', 'values' => ['كود 8', 'كود 51']],
+            ],
+            'variants_stock' => [
+                ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 8'], 'price' => null, 'qty' => '100'],
+                ['size' => null, 'color' => null, 'options' => ['الكود' => 'كود 51'], 'price' => null, 'qty' => '100'],
+            ],
+        ]);
+
+        $this->withHeaders([
+            'X-API-Key' => $saKey->key,
+        ])->getJson('http://deja-saudi-codes.fastorder.test/api/v1/store-info')
+            ->assertOk()
+            ->assertJsonPath('data.currency', 'SAR')
+            ->assertJsonPath('data.country_code', 'SA');
+
+        $response = $this->withHeaders([
+            'X-API-Key' => $saKey->key,
+        ])->postJson('http://deja-saudi-codes.fastorder.test/api/v1/webhooks/orders', [
+            'external_order_id' => 'messenger_bot_codes_202',
+            'customer_name' => 'نورة القحطاني',
+            'customer_phone' => '0512345678',
+            'governorate' => 'الرياض',
+            'customer_address' => 'حي العليا',
+            'shipping_price' => 0,
+            'codes' => ['08', '51'],
+            'is_test' => true,
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'name' => 'طرحة كابتشوه 3×1 (2 قطع)',
+                    'price' => 65,
+                    'qty' => 2,
+                ],
+            ],
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.currency', 'SAR')
+            ->assertJsonPath('data.shipping_cost', 0)
+            ->assertJsonPath('data.total', 130);
+
+        $order = Order::withoutGlobalScopes()->findOrFail($response->json('data.id'));
+        $this->assertEquals(['الكود' => 'ق1: كود 8 | ق2: كود 51'], $order->items[0]['options']);
+        $this->assertCount(2, $order->items[0]['piecesSelections']);
+        $this->assertStringContainsString('[طلب تجريبي - Test]', $order->notes);
+
+        $product->refresh();
+        $this->assertEquals(198, $product->stock);
+        $this->assertEquals(99, $product->variants_stock[0]['qty']); // كود 8 decremented
+        $this->assertEquals(99, $product->variants_stock[1]['qty']); // كود 51 decremented
+    }
 }

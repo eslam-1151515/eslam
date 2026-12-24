@@ -81,14 +81,28 @@ class OrderController extends Controller
         }
 
         try {
+            $countryCode = strtoupper((string) ($tenant->country_code ?: 'EG'));
+            $phonesInput = is_array($request->input('phones')) ? $request->input('phones') : [];
+            $rawPhone = $request->input('customer_phone')
+                ?? $request->input('phone')
+                ?? ($phonesInput[0] ?? null);
+
             // توحيد المسميات البديلة الشائعة في أنظمة الطلبات والـ Webhooks
             $normalizedInput = [
                 'customer_name'    => $request->input('customer_name') ?? $request->input('name'),
-                'customer_phone'   => $this->normalizePhone($request->input('customer_phone') ?? $request->input('phone')),
+                'customer_phone'   => $this->normalizePhone(is_scalar($rawPhone) ? (string) $rawPhone : null, $countryCode),
                 'customer_email'   => $request->input('customer_email') ?? $request->input('email'),
                 'customer_address' => $request->input('customer_address') ?? $request->input('address'),
                 'coupon_code'      => $request->input('coupon_code') ?? $request->input('coupon'),
             ];
+            if (
+                (!$request->has('shipping_cost') || $request->input('shipping_cost') === null || $request->input('shipping_cost') === '')
+                && $request->has('shipping_price')
+                && $request->input('shipping_price') !== null
+                && $request->input('shipping_price') !== ''
+            ) {
+                $normalizedInput['shipping_cost'] = $request->input('shipping_price');
+            }
             $request->merge($normalizedInput);
 
             $validated = $request->validate([
@@ -98,12 +112,22 @@ class OrderController extends Controller
                 'customer_address'  => 'required|string|max:1000',
                 'governorate_id'    => 'nullable|integer',
                 'governorate'       => 'required_without:governorate_id|nullable|string|max:100',
-                'payment_method'    => 'nullable|string|in:cod,visa,kashier,paymob,fawry',
+                'payment_method'    => 'nullable|string|in:cod,visa,kashier,paymob,fawry,moyasar,tap,tamara,tabby',
                 'payment_status'    => 'nullable|string|in:pending_cash,unpaid,paid',
                 'status'            => 'nullable|string|in:pending,confirmed,processing,shipped,delivered,cancelled',
                 'shipping_cost'     => 'nullable|numeric|min:0',
                 'discount'          => 'nullable|numeric|min:0',
                 'coupon_code'       => 'nullable|string|max:100',
+                'currency'          => 'nullable|string|max:10',
+                'secondary_phone'   => 'nullable|string|max:30',
+                'phones'            => 'nullable|array',
+                'phones.*'          => 'nullable|string|max:30',
+                'codes'             => 'nullable|array',
+                'codes.*'           => 'nullable',
+                'source'            => 'nullable|string|max:100',
+                'page_name'         => 'nullable|string|max:255',
+                'fb_account_name'   => 'nullable|string|max:255',
+                'is_test'           => 'nullable|boolean',
                 'use_store_price'   => 'nullable|boolean',
                 'external_order_id' => 'nullable|string|max:150',
                 'idempotency_key'   => 'nullable|string|max:150',
@@ -117,6 +141,15 @@ class OrderController extends Controller
                 'items.required'            => 'يجب إرسال منتج واحد على الأقل داخل items.',
                 'items.min'                 => 'يجب إرسال منتج واحد على الأقل داخل items.',
             ]);
+
+            $currencyService = app(\App\Services\CurrencyService::class);
+            $baseCurrency = $currencyService->normalizeCurrency($tenant->base_currency);
+            $enabledCurrencies = $currencyService->getTenantEnabledCurrencies($tenant);
+            $requestedCurrency = $currencyService->normalizeCurrency($validated['currency'] ?? $baseCurrency, $baseCurrency);
+            $customerCurrency = in_array($requestedCurrency, $enabledCurrencies, true) ? $requestedCurrency : $baseCurrency;
+            $exchangeRate = $currencyService->getRate($baseCurrency, $customerCurrency, $tenant);
+            $currencySymbol = $currencyService->getSymbol($customerCurrency, false);
+            $isTest = (bool) ($validated['is_test'] ?? false);
 
             // فحص التكرار بالمعرف الخارجي (Idempotency)
             if ($externalOrderId) {
@@ -184,7 +217,12 @@ class OrderController extends Controller
             $hasNonFreeShipping = false;
             $hasExternalOnlyItem = false;
 
-            foreach ($request->input('items', []) as $idx => $item) {
+            $requestItems = $request->input('items', []);
+            $topCodes = is_array($request->input('codes'))
+                ? array_values(array_filter($request->input('codes'), fn($c) => $c !== null && trim((string) $c) !== ''))
+                : [];
+
+            foreach ($requestItems as $idx => $item) {
                 if (!is_array($item)) {
                     throw ValidationException::withMessages([
                         "items.{$idx}" => ['صيغة عنصر المنتج غير صحيحة.'],
@@ -228,6 +266,43 @@ class OrderController extends Controller
 
                 $options = $this->normalizeItemOptions($item);
                 $piecesSelections = $this->normalizePieceSelections($item['piecesSelections'] ?? null);
+                $codeOptionKey = $this->detectCodeVariantKey($product);
+
+                $hasCodeOption = false;
+                foreach (array_keys($options) as $existingOptKey) {
+                    if ($existingOptKey === $codeOptionKey || $existingOptKey === 'الكود' || str_contains($existingOptKey, 'كود')) {
+                        $hasCodeOption = true;
+                        break;
+                    }
+                }
+
+                if (empty($piecesSelections) && !$hasCodeOption && !empty($topCodes) && count($requestItems) === 1) {
+                    foreach ($topCodes as $rawTopCode) {
+                        $normCode = $this->normalizeCodeValue($rawTopCode, $product);
+                        if ($normCode !== null && $normCode !== '') {
+                            $piecesSelections[] = [
+                                'size'    => null,
+                                'color'   => null,
+                                'options' => [$codeOptionKey => $normCode],
+                            ];
+                        }
+                    }
+                }
+
+                if (!empty($piecesSelections)) {
+                    foreach ($piecesSelections as $pIdx => $piece) {
+                        if (!empty($piece['options']) && is_array($piece['options'])) {
+                            foreach ($piece['options'] as $optK => $optV) {
+                                if ($optK === $codeOptionKey || $optK === 'الكود' || str_contains((string) $optK, 'كود')) {
+                                    $normCode = $this->normalizeCodeValue($optV, $product);
+                                    if ($normCode !== null && $normCode !== '') {
+                                        $piecesSelections[$pIdx]['options'][$optK] = $normCode;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // إذا تم تمرير piecesSelections متعددة بدون تجميع خياراتها
                 if (!empty($piecesSelections)) {
@@ -279,7 +354,7 @@ class OrderController extends Controller
                 $hasExplicitPrice = array_key_exists('price', $item) && $item['price'] !== null && $item['price'] !== '' && is_numeric($item['price']);
                 if ($hasExplicitPrice && !$itemUseStorePrice) {
                     $unitPrice = (float) $item['price'];
-                    $itemTotal = (int) round($unitPrice * $qty);
+                    $itemTotal = (float) $currencyService->roundAmount($unitPrice * $qty, $customerCurrency);
                 } elseif ($product) {
                     $resolved = $this->resolveProductItemTotals($product, $qty, $selectedSize, $selectedColor, $options, $piecesSelections);
                     $unitPrice = $resolved['unit_price'];
@@ -346,29 +421,84 @@ class OrderController extends Controller
             }
 
             // حساب تكلفة الشحن
+            $taxableAmount = max(0, (float) $subtotal - (float) $discount);
             if (array_key_exists('shipping_cost', $validated) && $validated['shipping_cost'] !== null) {
-                $shippingCost = (int) round((float) $validated['shipping_cost']);
+                $shippingCost = (float) $currencyService->roundAmount((float) $validated['shipping_cost'], $customerCurrency);
             } elseif ($governorateModel && ($hasNonFreeShipping || $hasExternalOnlyItem)) {
-                $netSubtotal = max(0, (float) $subtotal - (float) $discount);
-                $qualifiesFreeShipping = app(\App\Services\FreeShippingService::class)->qualifiesForFreeShipping($netSubtotal, $tenant);
-                $shippingCost = $qualifiesFreeShipping ? 0 : (int) $governorateModel->price;
+                $qualifiesFreeShipping = app(\App\Services\FreeShippingService::class)
+                    ->qualifiesForFreeShipping($taxableAmount, $tenant, $customerCurrency);
+                $shippingCost = $qualifiesFreeShipping ? 0.0 : (float) $currencyService->convert((float) $governorateModel->price, $baseCurrency, $customerCurrency, $tenant);
             } else {
-                $shippingCost = 0;
+                $shippingCost = 0.0;
             }
 
-            $total = max(0, (int) round($subtotal - $discount + $shippingCost));
+            $vatEnabled = (bool) ($tenant->vat_enabled ?? false);
+            $vatRate = $vatEnabled ? (float) ($tenant->vat_rate ?? 15.00) : 0.0;
+            $vatAmount = $vatEnabled
+                ? (float) $currencyService->roundAmount($taxableAmount * ($vatRate / 100), $customerCurrency)
+                : 0.0;
+
+            $total = (float) $currencyService->roundAmount(max(0, $taxableAmount + $vatAmount + $shippingCost), $customerCurrency);
+            $baseTotal = (float) $currencyService->convert($total, $customerCurrency, $baseCurrency, $tenant);
 
             $paymentMethod = $validated['payment_method'] ?? 'cod';
-            $isOnlinePayment = in_array($paymentMethod, ['paymob', 'kashier', 'fawry'], true);
+            $isOnlinePayment = in_array($paymentMethod, ['paymob', 'kashier', 'fawry', 'moyasar', 'tap', 'tamara', 'tabby'], true);
             $paymentStatus = $validated['payment_status'] ?? ($isOnlinePayment ? 'unpaid' : 'pending_cash');
             $status = $validated['status'] ?? 'pending';
 
+            $baseNotes = !empty($validated['notes']) ? trim((string) $validated['notes']) : '';
             $notesParts = [];
-            if (!empty($validated['notes'])) {
-                $notesParts[] = trim((string) $validated['notes']);
+            if ($baseNotes !== '') {
+                $notesParts[] = $baseNotes;
             }
+
+            $extraPhones = [];
+            if (!empty($validated['secondary_phone'])) {
+                $normSec = $this->normalizePhone((string) $validated['secondary_phone'], $countryCode);
+                if ($normSec && $normSec !== $validated['customer_phone']) {
+                    $extraPhones[] = $normSec;
+                }
+            }
+            if (!empty($validated['phones']) && is_array($validated['phones'])) {
+                foreach ($validated['phones'] as $pItem) {
+                    if ($pItem === null || trim((string) $pItem) === '') {
+                        continue;
+                    }
+                    $normP = $this->normalizePhone((string) $pItem, $countryCode);
+                    if ($normP && $normP !== $validated['customer_phone'] && !in_array($normP, $extraPhones, true)) {
+                        $extraPhones[] = $normP;
+                    }
+                }
+            }
+            if (!empty($extraPhones)) {
+                $missingPhones = array_values(array_filter($extraPhones, fn($p) => !str_contains($baseNotes, $p)));
+                if (!empty($missingPhones)) {
+                    $notesParts[] = 'رقم بديل: ' . implode(' / ', $missingPhones);
+                }
+            }
+
+            $metaParts = [];
+            if (!empty($validated['page_name'])) {
+                $pageName = trim((string) $validated['page_name']);
+                if ($pageName !== '' && !str_contains($baseNotes, $pageName)) {
+                    $metaParts[] = "صفحة: {$pageName}";
+                }
+            }
+            if (!empty($validated['fb_account_name'])) {
+                $fbName = trim((string) $validated['fb_account_name']);
+                if ($fbName !== '' && !str_contains($baseNotes, $fbName)) {
+                    $metaParts[] = "حساب فيسبوك: {$fbName}";
+                }
+            }
+            if (!empty($metaParts)) {
+                $notesParts[] = implode(' | ', $metaParts);
+            }
+
             if ($discount > 0 && $couponCode) {
-                $notesParts[] = "[كوبون خصم: {$couponCode} | الخصم: {$discount} ج.م]";
+                $notesParts[] = "[كوبون خصم: {$couponCode} | الخصم: {$discount} {$currencySymbol}]";
+            }
+            if ($isTest) {
+                $notesParts[] = '[طلب تجريبي - Test]';
             }
             if ($externalOrderId) {
                 $notesParts[] = "[طلب خارجي عبر API/Webhook | Ref: {$externalOrderId}]";
@@ -380,6 +510,7 @@ class OrderController extends Controller
                 $tenant,
                 $validated,
                 $request,
+                $countryCode,
                 $governorateName,
                 $paymentMethod,
                 $paymentStatus,
@@ -389,6 +520,12 @@ class OrderController extends Controller
                 $orderItems,
                 $subtotal,
                 $total,
+                $customerCurrency,
+                $exchangeRate,
+                $baseCurrency,
+                $baseTotal,
+                $vatAmount,
+                $vatRate,
                 $status,
                 $notesParts,
                 $appliedCoupon,
@@ -401,7 +538,7 @@ class OrderController extends Controller
                     'customer_email'   => $validated['customer_email'] ?? null,
                     'customer_address' => trim((string) $validated['customer_address']),
                     'ip_address'       => $request->header('CF-Connecting-IP') ?: ($request->header('X-Forwarded-For') ? trim(explode(',', $request->header('X-Forwarded-For'))[0]) : null) ?: $request->ip(),
-                    'ip_country'       => strtolower($request->header('CF-IPCountry') ?: $request->header('X-Country') ?: 'eg'),
+                    'ip_country'       => strtolower($request->header('CF-IPCountry') ?: $request->header('X-Country') ?: $countryCode),
                     'governorate'      => $governorateName,
                     'payment_method'   => $paymentMethod,
                     'payment_status'   => $paymentStatus,
@@ -411,6 +548,12 @@ class OrderController extends Controller
                     'items'            => $orderItems,
                     'subtotal'         => $subtotal,
                     'total'            => $total,
+                    'currency'         => $customerCurrency,
+                    'exchange_rate'    => $exchangeRate,
+                    'base_currency'    => $baseCurrency,
+                    'base_total'       => $baseTotal,
+                    'vat_amount'       => $vatAmount,
+                    'vat_rate'         => $vatRate,
                     'status'           => $status,
                     'notes'            => implode("\n", $notesParts),
                 ]);
@@ -483,46 +626,48 @@ class OrderController extends Controller
                 return $order;
             }, 3);
 
-            // إرسال التأكيد التلقائي عبر الواتساب إن كان مفعلاً
-            try {
-                if ((bool) \App\Models\Setting::get('auto_confirm_enabled', false, $order->tenant_id) && !$isOnlinePayment) {
-                    $whatsAppService = new MetaWhatsAppService();
-                    $whatsAppService->sendOrderConfirmation($order);
+            if (!$isTest) {
+                // إرسال التأكيد التلقائي عبر الواتساب إن كان مفعلاً
+                try {
+                    if ((bool) \App\Models\Setting::get('auto_confirm_enabled', false, $order->tenant_id) && !$isOnlinePayment) {
+                        $whatsAppService = new MetaWhatsAppService();
+                        $whatsAppService->sendOrderConfirmation($order);
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('WhatsApp auto confirm in API order failed: ' . $e->getMessage());
                 }
-            } catch (\Throwable $e) {
-                Log::warning('WhatsApp auto confirm in API order failed: ' . $e->getMessage());
-            }
 
-            // التحويل التلقائي لشركة الشحن إن كان مفعلاً
-            try {
-                $autoDispatch = (bool) \App\Models\Setting::get('auto_dispatch_shipping', false, $order->tenant_id);
-                $trigger = \App\Models\Setting::get('auto_dispatch_trigger', 'on_confirm', $order->tenant_id);
-                if ($autoDispatch && ($trigger === 'on_create' || ($trigger === 'on_confirm' && $order->status === 'confirmed'))) {
-                    $provider = \App\Models\Setting::get('auto_dispatch_provider', 'bosta', $order->tenant_id);
-                    $shippingManager = new ShippingManager();
-                    $shippingManager->createShipment($order, $provider);
+                // التحويل التلقائي لشركة الشحن إن كان مفعلاً
+                try {
+                    $autoDispatch = (bool) \App\Models\Setting::get('auto_dispatch_shipping', false, $order->tenant_id);
+                    $trigger = \App\Models\Setting::get('auto_dispatch_trigger', 'on_confirm', $order->tenant_id);
+                    if ($autoDispatch && ($trigger === 'on_create' || ($trigger === 'on_confirm' && $order->status === 'confirmed'))) {
+                        $provider = \App\Models\Setting::get('auto_dispatch_provider', 'bosta', $order->tenant_id);
+                        $shippingManager = new ShippingManager();
+                        $shippingManager->createShipment($order, $provider);
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Auto dispatch shipping in API order failed: ' . $e->getMessage());
                 }
-            } catch (\Throwable $e) {
-                Log::warning('Auto dispatch shipping in API order failed: ' . $e->getMessage());
-            }
 
-            // تشغيل الـ Outbound Webhooks المسجلة لدى التاجر
-            try {
-                WebhookSender::trigger('order.created', $order->toArray(), $order->tenant_id);
-            } catch (\Throwable $e) {
-                // لا نوقف العملية
-            }
+                // تشغيل الـ Outbound Webhooks المسجلة لدى التاجر
+                try {
+                    WebhookSender::trigger('order.created', $order->toArray(), $order->tenant_id);
+                } catch (\Throwable $e) {
+                    // لا نوقف العملية
+                }
 
-            // إرسال حدث الشراء عبر Conversion API (CAPI)
-            try {
-                ConversionApiService::sendPurchaseEvent($order, $request->ip(), $request->userAgent());
-            } catch (\Throwable $e) {
-                Log::warning('CAPI sendPurchaseEvent in API order failed: ' . $e->getMessage());
+                // إرسال حدث الشراء عبر Conversion API (CAPI)
+                try {
+                    ConversionApiService::sendPurchaseEvent($order, $request->ip(), $request->userAgent());
+                } catch (\Throwable $e) {
+                    Log::warning('CAPI sendPurchaseEvent in API order failed: ' . $e->getMessage());
+                }
             }
 
             $responseBody = [
                 'success'          => true,
-                'message'          => 'تم تسجيل الطلب بنجاح.',
+                'message'          => 'تم تسجيل الطلب بنجاح',
                 'reference_number' => $order->reference_number,
                 'data'             => $order->fresh(),
             ];
@@ -624,31 +769,161 @@ class OrderController extends Controller
             ->pluck('provider')
             ->values();
 
+        $currencyService = app(\App\Services\CurrencyService::class);
+
         return response()->json([
             'success' => true,
             'data'    => [
                 'id'                      => $tenant->id,
                 'name'                    => $tenant->name,
                 'slug'                    => $tenant->slug,
-                'currency'                => 'EGP',
+                'country_code'            => strtoupper((string) ($tenant->country_code ?: 'EG')),
+                'currency'                => $currencyService->normalizeCurrency($tenant->base_currency),
                 'active_payment_gateways' => $gateways,
                 'supported_payment_methods' => array_values(array_unique(array_merge(['cod'], $gateways->all()))),
             ],
         ]);
     }
 
-    protected function normalizePhone(?string $phone): ?string
+    protected function convertArabicDigits(string $value): string
+    {
+        return str_replace(
+            ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩', '۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'],
+            ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'],
+            $value
+        );
+    }
+
+    protected function detectCodeVariantKey(?Product $product): string
+    {
+        $customVariants = $product?->custom_variants;
+        if (is_string($customVariants)) {
+            $customVariants = json_decode($customVariants, true);
+        }
+        if (is_array($customVariants)) {
+            foreach ($customVariants as $variant) {
+                if (!is_array($variant)) {
+                    continue;
+                }
+                $name = trim((string) ($variant['name'] ?? ''));
+                if ($name === 'الكود' || str_contains($name, 'كود')) {
+                    return $name;
+                }
+            }
+        }
+        return 'الكود';
+    }
+
+    protected function normalizeCodeValue(mixed $rawCode, ?Product $product = null): ?string
+    {
+        if ($rawCode === null) {
+            return null;
+        }
+        $clean = trim($this->convertArabicDigits((string) $rawCode));
+        if ($clean === '') {
+            return null;
+        }
+
+        $allowedValues = [];
+        $customVariants = $product?->custom_variants;
+        if (is_string($customVariants)) {
+            $customVariants = json_decode($customVariants, true);
+        }
+        if (is_array($customVariants)) {
+            foreach ($customVariants as $variant) {
+                if (!is_array($variant)) {
+                    continue;
+                }
+                $name = trim((string) ($variant['name'] ?? ''));
+                if ($name === 'الكود' || str_contains($name, 'كود')) {
+                    foreach (($variant['values'] ?? []) as $val) {
+                        if (is_scalar($val)) {
+                            $allowedValues[] = trim((string) $val);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        $numericPart = null;
+        if (preg_match('/^\d+$/', $clean)) {
+            $numericPart = ltrim($clean, '0');
+            if ($numericPart === '') {
+                $numericPart = '0';
+            }
+        } elseif (preg_match('/^كود\s*(\d+)$/u', $clean, $m)) {
+            $numericPart = ltrim($m[1], '0');
+            if ($numericPart === '') {
+                $numericPart = '0';
+            }
+            $clean = 'كود ' . $numericPart;
+        }
+
+        if (!empty($allowedValues)) {
+            foreach ($allowedValues as $allowed) {
+                if ($allowed === $clean) {
+                    return $allowed;
+                }
+                if ($numericPart !== null && $allowed === ('كود ' . $numericPart)) {
+                    return $allowed;
+                }
+                if ($numericPart !== null && $allowed === $numericPart) {
+                    return $allowed;
+                }
+            }
+        }
+
+        if ($numericPart !== null) {
+            return 'كود ' . $numericPart;
+        }
+
+        return $clean;
+    }
+
+    protected function normalizePhone(?string $phone, string $countryCode = 'EG'): ?string
     {
         if ($phone === null) {
             return null;
         }
-        $clean = preg_replace('/[\s\+\-()]/', '', trim($phone));
+        $countryCode = strtoupper(trim($countryCode ?: 'EG'));
+        $clean = $this->convertArabicDigits(trim($phone));
+        $clean = preg_replace('/[\s\+\-()\.]/', '', $clean);
+        if ($clean === '') {
+            return $clean;
+        }
+
+        // السعودية
+        if (str_starts_with($clean, '0096605') && strlen($clean) === 15) {
+            return '0' . substr($clean, 6);
+        }
+        if (str_starts_with($clean, '009665') && strlen($clean) === 14) {
+            return '0' . substr($clean, 5);
+        }
+        if (str_starts_with($clean, '96605') && strlen($clean) === 13) {
+            return '0' . substr($clean, 4);
+        }
+        if (str_starts_with($clean, '9665') && strlen($clean) === 12) {
+            return '0' . substr($clean, 3);
+        }
+        if ($countryCode === 'SA' && strlen($clean) === 9 && str_starts_with($clean, '5')) {
+            return '0' . $clean;
+        }
+
+        // مصر
+        if (str_starts_with($clean, '002001') && strlen($clean) === 15) {
+            return '0' . substr($clean, 5);
+        }
         if (str_starts_with($clean, '00201')) {
             return '0' . substr($clean, 4);
         }
         if (str_starts_with($clean, '201') && strlen($clean) === 12) {
             return '0' . substr($clean, 2);
         }
+        if ($countryCode === 'EG' && strlen($clean) === 10 && str_starts_with($clean, '1')) {
+            return '0' . $clean;
+        }
+
         return $clean;
     }
 
