@@ -2755,7 +2755,22 @@ class QolGazarToolExecutor
             }
         }
 
-        // Colors merge/replace (normalized to plain Arabic strings)
+        // Colors merge/replace while preserving any linked color images
+        $rawColorsDecoded = $product->getRawOriginal('colors');
+        if (is_string($rawColorsDecoded)) {
+            $rawColorsDecoded = json_decode($rawColorsDecoded, true);
+        }
+        $existingColorImages = [];
+        $hasExistingColorImages = false;
+        if (is_array($rawColorsDecoded)) {
+            foreach ($rawColorsDecoded as $rc) {
+                if (is_array($rc) && !empty($rc['name']) && !empty($rc['image'])) {
+                    $existingColorImages[trim((string) $rc['name'])] = $rc['image'];
+                    $hasExistingColorImages = true;
+                }
+            }
+        }
+
         $currentColors = Product::extractColorNames($product->colors);
         $extractColorStr = function ($c): ?string {
             if (is_string($c)) {
@@ -2769,8 +2784,19 @@ class QolGazarToolExecutor
             return null;
         };
 
+        $rebuildColorsWithImages = function (array $names) use ($existingColorImages, $hasExistingColorImages): array {
+            if (!$hasExistingColorImages) {
+                return $names;
+            }
+            return array_map(fn ($name) => [
+                'name' => $name,
+                'image' => $existingColorImages[$name] ?? null,
+            ], $names);
+        };
+
         if (isset($args['colors']) && is_array($args['colors'])) {
-            $updates['colors'] = array_values(array_unique(array_filter(array_map($extractColorStr, $args['colors']))));
+            $nextNames = array_values(array_unique(array_filter(array_map($extractColorStr, $args['colors']))));
+            $updates['colors'] = $rebuildColorsWithImages($nextNames);
         } else {
             $nextColors = $currentColors;
             if (!empty($args['add_colors']) && is_array($args['add_colors'])) {
@@ -2786,7 +2812,7 @@ class QolGazarToolExecutor
                 $nextColors = array_values(array_filter($nextColors, fn ($c) => !in_array((string) $c, $rem, true)));
             }
             if ($nextColors !== $currentColors) {
-                $updates['colors'] = $nextColors;
+                $updates['colors'] = $rebuildColorsWithImages($nextColors);
             }
         }
 

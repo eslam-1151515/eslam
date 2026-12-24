@@ -424,9 +424,66 @@
       background: #f3f4f6;
       color: #4b5563;
     }
+
+    /* شبكة مربعات صور الألوان والمتغيرات (4 أعمدة على الموبايل) */
+    .color-swatches-grid {
+      display: grid !important;
+      grid-template-columns: repeat(4, 1fr) !important;
+      gap: 8px !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
+    }
+    @media (min-width: 640px) {
+      .color-swatches-grid {
+        grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)) !important;
+        gap: 10px !important;
+      }
+    }
+    .color-swatch-item {
+      cursor: pointer;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px solid #e5e7eb;
+      background: #ffffff;
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+      box-sizing: border-box;
+      touch-action: manipulation;
+      user-select: none;
+    }
+    .color-swatch-item.selected,
+    .color-swatch-item.active,
+    .color-swatch-item:has(input[type="radio"]:checked) {
+      border-color: var(--primary-color, #2563eb) !important;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2) !important;
+    }
+    .color-swatch-item.selected .swatch-check,
+    .color-swatch-item.active .swatch-check,
+    .color-swatch-item:has(input[type="radio"]:checked) .swatch-check {
+      display: flex !important;
+      background: var(--primary-color, #2563eb) !important;
+    }
+    .color-swatch-item.selected .swatch-img-wrap img,
+    .color-swatch-item.active .swatch-img-wrap img,
+    .color-swatch-item:has(input[type="radio"]:checked) .swatch-img-wrap img {
+      transform: scale(1.06);
+    }
+    .color-swatch-text {
+      min-height: 54px;
+      padding: 6px;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+    .color-swatch-item.is-disabled {
+      opacity: 0.45 !important;
+      cursor: not-allowed !important;
+    }
   </style>
   <script>window.API_BASE = '/public-api';</script>
-  <script src="/shop/shared.js?v=20261223_1"></script>
+  <script src="/shop/shared.js?v=20261224_1"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const id = params.get('id');
@@ -519,9 +576,143 @@
       }, Math.floor(Math.random() * 2500) + 3500);
     }
 
+    function resolveShopImg(url) {
+      if (!url || typeof url !== 'string') return '';
+      const trimmed = url.trim();
+      if (!trimmed) return '';
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
+        return trimmed;
+      }
+      return '/storage/' + trimmed;
+    }
+
+    function escapeAttr(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function sameImageUrl(a, b) {
+      if (!a || !b) return false;
+      const clean = (u) => String(u).trim().replace(/^https?:\/\/[^/]+/i, '').split('?')[0];
+      return clean(a) === clean(b);
+    }
+
+    function normalizeColorEntries(p) {
+      let raw = p && p.colors ? p.colors : [];
+      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (e) { raw = []; } }
+      if (!Array.isArray(raw)) return [];
+      const cmap = (p && p.color_images && typeof p.color_images === 'object') ? p.color_images : {};
+      return raw.map(c => {
+        if (typeof c === 'object' && c !== null) {
+          const name = String(c.name || c.label || c.color || '').trim();
+          const img = resolveShopImg(c.image || c.image_path || cmap[name] || '');
+          return { name, image: img || null };
+        }
+        const name = String(c || '').trim();
+        return { name, image: resolveShopImg(cmap[name] || '') || null };
+      }).filter(c => c.name !== '');
+    }
+
+    function normalizeCustomVariantEntries(p) {
+      let raw = p && p.custom_variants ? p.custom_variants : [];
+      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (e) { raw = []; } }
+      if (!Array.isArray(raw)) return [];
+      const vmap = (p && p.variant_images && typeof p.variant_images === 'object') ? p.variant_images : {};
+      const cmap = (p && p.color_images && typeof p.color_images === 'object') ? p.color_images : {};
+      return raw.filter(cv => cv && cv.name && Array.isArray(cv.values) && cv.values.length > 0).map(cv => {
+        const cvName = String(cv.name || '').trim();
+        const values = cv.values.map(v => {
+          if (typeof v === 'object' && v !== null) {
+            const valName = String(v.name || v.label || v.value || '').trim();
+            const img = resolveShopImg(v.image || v.image_path || vmap[cvName + '::' + valName] || cmap[valName] || '');
+            return { name: valName, image: img || null };
+          }
+          const valName = String(v || '').trim();
+          const img = resolveShopImg(vmap[cvName + '::' + valName] || cmap[valName] || '');
+          return { name: valName, image: img || null };
+        }).filter(v => v.name !== '');
+        return { name: cvName, values };
+      }).filter(cv => cv.name !== '' && cv.values.length > 0);
+    }
+
+    window.onVariantSwatchSelected = function(radio, pieceIdx, type = 'color', cvIdx = null) {
+      if (!radio) return;
+      const val = radio.value;
+      const img = radio.getAttribute('data-image');
+
+      const container = radio.closest('.color-group-container, .cv-group-container');
+      if (container) {
+        container.querySelectorAll('.color-swatch-item').forEach(el => {
+          el.classList.remove('selected', 'active');
+          const chk = el.querySelector('.swatch-check');
+          if (chk) chk.style.display = 'none';
+        });
+        container.querySelectorAll('.variant-btn').forEach(b => {
+          b.classList.remove('selected', 'active');
+          b.style.removeProperty('border-color');
+          b.style.removeProperty('background-color');
+          b.style.removeProperty('color');
+          b.style.removeProperty('box-shadow');
+          b.style.removeProperty('font-weight');
+        });
+        const parentLabel = radio.closest('.color-swatch-item');
+        if (parentLabel) {
+          parentLabel.classList.add('selected', 'active');
+          const chk = parentLabel.querySelector('.swatch-check');
+          if (chk) chk.style.display = 'flex';
+        }
+        const siblingBtn = radio.parentElement ? radio.parentElement.querySelector('.variant-btn') : null;
+        if (siblingBtn) {
+          siblingBtn.classList.add('selected', 'active');
+          siblingBtn.style.setProperty('border-color', '#2563eb', 'important');
+          siblingBtn.style.setProperty('background-color', '#eff6ff', 'important');
+          siblingBtn.style.setProperty('color', '#2563eb', 'important');
+          siblingBtn.style.setProperty('box-shadow', '0 0 0 2px rgba(37, 99, 235, 0.25)', 'important');
+          siblingBtn.style.setProperty('font-weight', '700', 'important');
+        }
+      }
+
+      if (type === 'color') {
+        const err = document.querySelector(`#colorError_${pieceIdx}`);
+        if (err) { err.style.display = 'none'; err.classList.add('hidden'); }
+        const lbl = document.getElementById(`colorSelectedLabel_${pieceIdx}`);
+        if (lbl) lbl.textContent = val;
+      } else if (type === 'cv' && cvIdx !== null) {
+        const err = document.querySelector(`#cvError_${cvIdx}_${pieceIdx}`);
+        if (err) { err.style.display = 'none'; err.classList.add('hidden'); }
+        const lbl = document.getElementById(`cvSelectedLabel_${cvIdx}_${pieceIdx}`);
+        if (lbl) lbl.textContent = val;
+      }
+
+      if (img && typeof window.switchMainProductImage === 'function') {
+        window.switchMainProductImage(img);
+      }
+      if (typeof window.updateVariantAvailability === 'function') {
+        window.updateVariantAvailability(pieceIdx);
+      }
+    };
+
+    window.onColorSwatchSelected = function(radio, pieceIdx) {
+      window.onVariantSwatchSelected(radio, pieceIdx, 'color');
+    };
+
     function renderProductDetails(p) {
       window.__refUnitDiff = 0;
-      const imgs = [p.image_url, ...(p.images || [])].filter(Boolean);
+      const colorEntries = normalizeColorEntries(p);
+      const cvEntries = normalizeCustomVariantEntries(p);
+      const colorImgs = colorEntries.map(c => c.image).filter(Boolean);
+      const cvImgs = [];
+      cvEntries.forEach(cv => cv.values.forEach(v => { if (v.image) cvImgs.push(v.image); }));
+      const mainImgFormatted = resolveShopImg(p.image_url);
+      const galleryImgsFormatted = (p.images || []).map(resolveShopImg).filter(Boolean);
+      const imgs = [];
+      [mainImgFormatted, ...galleryImgsFormatted, ...colorImgs, ...cvImgs].filter(Boolean).forEach(src => {
+        if (!imgs.some(existing => sameImageUrl(existing, src))) imgs.push(src);
+      });
       const price = window.BirdCart.formatPrice ? window.BirdCart.formatPrice(p.price_after, p.price_before) : '';
       const descList = (p.description || '').split(/\r?\n|\u2022|-/).map(s => s.trim()).filter(Boolean).map(s => `<li>${s}</li>`).join('');
       root.innerHTML = `
@@ -625,11 +816,58 @@
         }, 150);
         thumbs.forEach(t => t.classList.remove('active'));
         const t = thumbs[idx];
-        if (t) t.classList.add('active');
+        if (t) {
+          t.classList.add('active');
+          try { t.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' }); } catch (e) {}
+        }
         if (lb && lb.classList.contains('open') && lbImg) {
           lbImg.src = nextSrc;
         }
+
+        // الربط العكسي: تحديد اللون أو المتغير المخصص المطابق للصورة الحالية بأمان بدون كسر querySelector
+        const allColorInputs = Array.from(document.querySelectorAll('input[name^="product_color_"][data-image]')).filter(el => el.getAttribute('data-image'));
+        const matchingSwatch =
+          allColorInputs.find(el => el.name === 'product_color_0' && sameImageUrl(el.getAttribute('data-image'), nextSrc)) ||
+          allColorInputs.find(el => sameImageUrl(el.getAttribute('data-image'), nextSrc));
+
+        if (matchingSwatch && !matchingSwatch.checked && !matchingSwatch.disabled) {
+          matchingSwatch.checked = true;
+          const pMatch = matchingSwatch.name.match(/product_color_(\d+)/);
+          window.onVariantSwatchSelected(matchingSwatch, pMatch ? Number(pMatch[1]) : 0, 'color');
+          return;
+        }
+
+        const allCvInputs = Array.from(document.querySelectorAll('input[name^="product_cv_"][data-image]')).filter(el => el.getAttribute('data-image'));
+        const matchingCv =
+          allCvInputs.find(el => /_0$/.test(el.name) && sameImageUrl(el.getAttribute('data-image'), nextSrc)) ||
+          allCvInputs.find(el => sameImageUrl(el.getAttribute('data-image'), nextSrc));
+
+        if (matchingCv && !matchingCv.checked && !matchingCv.disabled) {
+          matchingCv.checked = true;
+          const cvMatch = matchingCv.name.match(/product_cv_(\d+)_(\d+)/);
+          window.onVariantSwatchSelected(matchingCv, cvMatch ? Number(cvMatch[2]) : 0, 'cv', cvMatch ? Number(cvMatch[1]) : null);
+        }
       }
+
+      window.switchMainProductImage = function(src) {
+        if (!src || !main) return;
+        main.classList.add('fade-out');
+        setTimeout(() => {
+          main.src = src;
+          main.classList.remove('fade-out');
+        }, 120);
+        if (lb && lb.classList.contains('open') && lbImg) lbImg.src = src;
+
+        const foundIdx = imgs.findIndex(imgSrc => sameImageUrl(imgSrc, src));
+        if (foundIdx >= 0) idx = foundIdx;
+        thumbs.forEach((t, tIdx) => {
+          const isActive = tIdx === foundIdx;
+          t.classList.toggle('active', isActive);
+          if (isActive) {
+            try { t.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' }); } catch (e) {}
+          }
+        });
+      };
 
       thumbs.forEach(t => t.addEventListener('click', () => show(+t.dataset.idx)));
 
@@ -884,7 +1122,9 @@
         for (let i = 0; i < finalQty; i++) {
           let selectedSize = null;
           let selectedColor = null;
+          let selectedColorImg = null;
           let selectedOptions = {};
+          let selectedVariantImgs = {};
 
           if (hasSizes) {
             const sizeInput = document.querySelector(`input[name="product_size_${i}"]:checked`);
@@ -904,6 +1144,8 @@
             const colorInput = document.querySelector(`input[name="product_color_${i}"]:checked`);
             if (colorInput) {
               selectedColor = colorInput.value;
+              const cImg = colorInput.getAttribute('data-image');
+              if (cImg) selectedColorImg = cImg;
             } else {
               const err = document.querySelector(`#colorError_${i}`);
               if (err) {
@@ -920,6 +1162,8 @@
               const cvInput = document.querySelector(`input[name="product_cv_${cvIdx}_${i}"]:checked`);
               if (cvInput) {
                 selectedOptions[cv.name] = cvInput.value;
+                const vImg = cvInput.getAttribute('data-image');
+                if (vImg) selectedVariantImgs[cv.name] = vImg;
               } else {
                 const err = document.querySelector(`#cvError_${cvIdx}_${i}`);
                 if (err) {
@@ -931,7 +1175,13 @@
             });
           }
 
-          piecesSelections.push({ size: selectedSize, color: selectedColor, options: selectedOptions });
+          piecesSelections.push({
+            size: selectedSize,
+            color: selectedColor,
+            color_image: selectedColorImg,
+            options: selectedOptions,
+            variant_images: Object.keys(selectedVariantImgs).length > 0 ? selectedVariantImgs : null,
+          });
         }
 
         if (!isValid) {
@@ -1014,17 +1264,31 @@
           }
 
           const cartItemName = finalQty > 1 ? `${btn.dataset.name} (${finalQty} قطع)` : btn.dataset.name;
+          const firstPieceColorImage = (piecesSelections[0] && piecesSelections[0].color_image)
+            ? piecesSelections[0].color_image
+            : ((piecesSelections.find(s => s && s.color_image) || {}).color_image || null);
+          let firstPieceVariantImage = firstPieceColorImage;
+          if (!firstPieceVariantImage) {
+            for (const s of piecesSelections) {
+              if (s && s.variant_images && typeof s.variant_images === 'object') {
+                const firstUrl = Object.values(s.variant_images).find(Boolean);
+                if (firstUrl) { firstPieceVariantImage = firstUrl; break; }
+              }
+            }
+          }
 
           window.BirdCart.addToCart({
             id: +btn.dataset.id,
             name: cartItemName,
             price: totalBundlePrice,
-            image: btn.dataset.image || null,
+            image: firstPieceVariantImage || btn.dataset.image || null,
             shipping_type: btn.dataset.shipping || 'free',
             price_before: Number(btn.dataset.priceBefore) || 0,
             qty: 1,
             selectedSize: combinedSize,
             selectedColor: combinedColor,
+            selectedColorImage: firstPieceColorImage || null,
+            selectedVariantImage: firstPieceVariantImage || null,
             options: combinedOptions,
             piecesSelections: piecesSelections,
           });
@@ -1297,18 +1561,50 @@
     function renderSizesAndColors(p, qty = 1) {
       let html = '';
       let sizes = p.sizes || []; if (typeof sizes === 'string') { try { sizes = JSON.parse(sizes); } catch(e) { sizes = []; } }
-      let colors = p.colors || []; if (typeof colors === 'string') { try { colors = JSON.parse(colors); } catch(e) { colors = []; } } if (Array.isArray(colors)) { colors = colors.map(c => typeof c === 'string' ? c.trim() : (c && (c.name || c.label || c.color) ? String(c.name || c.label || c.color).trim() : '')).filter(Boolean); }
-
-      let customVariants = [];
-      if (p.custom_variants) {
-        try { customVariants = typeof p.custom_variants === 'string' ? JSON.parse(p.custom_variants) : p.custom_variants; } catch(e){}
-      }
+      const colorEntries = normalizeColorEntries(p);
+      const customVariants = normalizeCustomVariantEntries(p);
 
       const hasSizes = Array.isArray(sizes) && sizes.length > 0;
-      const hasColors = Array.isArray(colors) && colors.length > 0;
-      const hasCustomVariants = Array.isArray(customVariants) && customVariants.length > 0;
+      const hasColors = colorEntries.length > 0;
+      const hasCustomVariants = customVariants.length > 0;
+      const hasColorImages = colorEntries.some(c => !!c.image);
 
       if (!hasSizes && !hasColors && !hasCustomVariants) return '';
+
+      const renderSwatchGrid = (entries, inputName, type, cvIdx = null, cvDataName = '', pieceIdx = 0) => {
+        return `
+          <div class="color-swatches-grid ${type === 'color' ? 'color-group-container' : 'cv-group-container'}" data-piece="${pieceIdx}" ${cvIdx !== null ? `data-cv-idx="${cvIdx}"` : ''}>
+            ${entries.map(entry => {
+              const eName = escapeAttr(entry.name);
+              const eImg = escapeAttr(entry.image || '');
+              const extraData = cvDataName ? `data-name="${escapeAttr(cvDataName)}" data-piece="${pieceIdx}"` : '';
+              const onchangeExpr = type === 'color'
+                ? `onVariantSwatchSelected(this, ${pieceIdx}, 'color')`
+                : `onVariantSwatchSelected(this, ${pieceIdx}, 'cv', ${cvIdx})`;
+              const btnType = type === 'color' ? 'color' : `cv_${cvIdx}`;
+              if (entry.image) {
+                return `
+                  <label class="${type === 'color' ? 'color-option' : 'cv-option'} color-swatch-item" data-color-name="${eName}" data-color-img="${eImg}" data-piece="${pieceIdx}" title="${eName}">
+                    <input type="radio" name="${inputName}" value="${eName}" data-image="${eImg}" ${extraData} style="display:none;" onchange="${onchangeExpr}">
+                    <span class="variant-btn" data-type="${btnType}" data-val="${eName}" style="display:none;">${eName}</span>
+                    <div class="swatch-img-wrap" style="width:100%;aspect-ratio:1/1;position:relative;background:#f8fafc;overflow:hidden;">
+                      <img src="${eImg}" alt="${eName}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;transition:transform 0.25s ease;" onerror="this.style.opacity='0.25';">
+                      <div class="swatch-check" style="position:absolute;top:4px;right:4px;width:18px;height:18px;border-radius:50%;color:#fff;font-size:10px;font-weight:900;display:none;align-items:center;justify-content:center;">✓</div>
+                    </div>
+                    <div class="swatch-name-bar" style="padding:4px 2px;text-align:center;font-size:0.72rem;font-weight:700;color:#374151;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#fff;border-top:1px solid #f1f5f9;">
+                      ${eName}
+                    </div>
+                  </label>`;
+              }
+              return `
+                <label class="${type === 'color' ? 'color-option' : 'cv-option'} color-swatch-item color-swatch-text" data-color-name="${eName}" data-color-img="" data-piece="${pieceIdx}">
+                  <input type="radio" name="${inputName}" value="${eName}" data-image="" ${extraData} style="display:none;" onchange="${onchangeExpr}">
+                  <span class="variant-btn" data-type="${btnType}" data-val="${eName}" style="display:none;">${eName}</span>
+                  <span style="font-size:0.8rem;font-weight:700;color:#374151;">${eName}</span>
+                </label>`;
+            }).join('')}
+          </div>`;
+      };
 
       for (let i = 0; i < qty; i++) {
         const title = qty > 1 ? `القطعة ${i + 1}` : 'المواصفات';
@@ -1322,12 +1618,14 @@
             <div style="margin-bottom: 12px;">
               <label style="display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 8px; font-size: 0.95rem; color:#111827;">المقاس <span style="color: #dc2626;">*</span><span style="color:#6b7280; font-weight:400; font-size:0.85rem;">:</span><span id="sizeSelectedLabel_${i}" style="color:#111827; font-weight:700; font-size:0.88rem;"></span></label>
               <div style="display: flex; gap: 8px; flex-wrap: wrap;" class="size-group-container" data-piece="${i}">
-                ${sizes.map(size => `
+                ${sizes.map(size => {
+                  const sEsc = escapeAttr(size);
+                  return `
                   <label class="size-option" style="cursor: pointer; position: relative;">
-                    <input type="radio" name="product_size_${i}" value="${size}" style="display: none;" onchange="updateVariantAvailability(${i})">
-                    <span class="variant-btn" data-type="size" data-val="${size}">${size}</span>
-                  </label>
-                `).join('')}
+                    <input type="radio" name="product_size_${i}" value="${sEsc}" style="display: none;" onchange="updateVariantAvailability(${i})">
+                    <span class="variant-btn" data-type="size" data-val="${sEsc}">${sEsc}</span>
+                  </label>`;
+                }).join('')}
               </div>
               <div id="sizeError_${i}" class="error-msg sizeError" style="color: #dc2626; font-size: 0.875rem; margin-top: 4px; display: none;">يرجى اختيار المقاس</div>
             </div>
@@ -1338,14 +1636,19 @@
           html += `
             <div style="margin-bottom: 12px;">
               <label style="display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 8px; font-size: 0.95rem; color:#111827;">اللون <span style="color: #dc2626;">*</span><span style="color:#6b7280; font-weight:400; font-size:0.85rem;">:</span><span id="colorSelectedLabel_${i}" style="color:#111827; font-weight:700; font-size:0.88rem;"></span></label>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap;" class="color-group-container" data-piece="${i}">
-                ${colors.map(color => `
-                  <label class="color-option" style="cursor: pointer; position: relative;">
-                    <input type="radio" name="product_color_${i}" value="${color}" style="display: none;" onchange="updateVariantAvailability(${i})">
-                    <span class="variant-btn" data-type="color" data-val="${color}">${color}</span>
-                  </label>
-                `).join('')}
-              </div>
+              ${hasColorImages
+                ? renderSwatchGrid(colorEntries, `product_color_${i}`, 'color', null, '', i)
+                : `<div style="display: flex; gap: 8px; flex-wrap: wrap;" class="color-group-container" data-piece="${i}">
+                    ${colorEntries.map(col => {
+                      const cEsc = escapeAttr(col.name);
+                      return `
+                        <label class="color-option" style="cursor: pointer; position: relative;">
+                          <input type="radio" name="product_color_${i}" value="${cEsc}" data-image="" style="display: none;" onchange="onVariantSwatchSelected(this, ${i}, 'color')">
+                          <span class="variant-btn" data-type="color" data-val="${cEsc}">${cEsc}</span>
+                        </label>`;
+                    }).join('')}
+                  </div>`
+              }
               <div id="colorError_${i}" class="error-msg colorError" style="color: #dc2626; font-size: 0.875rem; margin-top: 4px; display: none;">يرجى اختيار اللون</div>
             </div>
           `;
@@ -1354,18 +1657,25 @@
         if (hasCustomVariants) {
           customVariants.forEach((cv, cvIdx) => {
             if (!cv || !cv.name || !cv.values || !cv.values.length) return;
+            const cvHasImages = cv.values.some(v => !!v.image);
+            const cvNameEsc = escapeAttr(cv.name);
             html += `
               <div style="margin-bottom: 12px;">
-                <label style="display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 8px; font-size: 0.95rem; color:#111827;">${cv.name} <span style="color: #dc2626;">*</span><span style="color:#6b7280; font-weight:400; font-size:0.85rem;">:</span><span id="cvSelectedLabel_${cvIdx}_${i}" style="color:#111827; font-weight:700; font-size:0.88rem;"></span></label>
-                <div style="display: flex; gap: 8px; flex-wrap: wrap;" class="cv-group-container" data-piece="${i}" data-cv-idx="${cvIdx}">
-                  ${cv.values.map(val => `
-                    <label class="cv-option" style="cursor: pointer; position: relative;">
-                      <input type="radio" name="product_cv_${cvIdx}_${i}" value="${val}" data-name="${cv.name}" data-piece="${i}" style="display: none;" onchange="updateVariantAvailability(${i})">
-                      <span class="variant-btn" data-type="cv_${cvIdx}" data-val="${val}">${val}</span>
-                    </label>
-                  `).join('')}
-                </div>
-                <div id="cvError_${cvIdx}_${i}" class="error-msg cvError" style="color: #dc2626; font-size: 0.875rem; margin-top: 4px; display: none;">يرجى اختيار ${cv.name}</div>
+                <label style="display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 8px; font-size: 0.95rem; color:#111827;">${cvNameEsc} <span style="color: #dc2626;">*</span><span style="color:#6b7280; font-weight:400; font-size:0.85rem;">:</span><span id="cvSelectedLabel_${cvIdx}_${i}" style="color:#111827; font-weight:700; font-size:0.88rem;"></span></label>
+                ${cvHasImages
+                  ? renderSwatchGrid(cv.values, `product_cv_${cvIdx}_${i}`, 'cv', cvIdx, cv.name, i)
+                  : `<div style="display: flex; gap: 8px; flex-wrap: wrap;" class="cv-group-container" data-piece="${i}" data-cv-idx="${cvIdx}">
+                      ${cv.values.map(val => {
+                        const vEsc = escapeAttr(val.name);
+                        return `
+                          <label class="cv-option" style="cursor: pointer; position: relative;">
+                            <input type="radio" name="product_cv_${cvIdx}_${i}" value="${vEsc}" data-name="${cvNameEsc}" data-image="" data-piece="${i}" style="display: none;" onchange="onVariantSwatchSelected(this, ${i}, 'cv', ${cvIdx})">
+                            <span class="variant-btn" data-type="cv_${cvIdx}" data-val="${vEsc}">${vEsc}</span>
+                          </label>`;
+                      }).join('')}
+                    </div>`
+                }
+                <div id="cvError_${cvIdx}_${i}" class="error-msg cvError" style="color: #dc2626; font-size: 0.875rem; margin-top: 4px; display: none;">يرجى اختيار ${cvNameEsc}</div>
               </div>
             `;
           });
@@ -1424,8 +1734,14 @@
         if (isOut) {
           lbl.style.opacity = '0.45';
           lbl.style.cursor = 'not-allowed';
+          lbl.classList.add('is-disabled');
           input.disabled = true;
-          if (input.checked) { input.checked = false; }
+          if (input.checked) {
+            input.checked = false;
+            lbl.classList.remove('selected', 'active');
+            const chk = lbl.querySelector('.swatch-check');
+            if (chk) chk.style.display = 'none';
+          }
           if (btn) {
             btn.style.textDecoration = 'line-through';
             btn.style.position = 'relative';
@@ -1437,6 +1753,7 @@
         } else {
           lbl.style.opacity = '1';
           lbl.style.cursor = 'pointer';
+          lbl.classList.remove('is-disabled');
           input.disabled = false;
           if (btn) {
             btn.style.textDecoration = 'none';
@@ -1554,18 +1871,13 @@
     window.__applyVariantSelectionToPage = function(size, color) {
       const p = window.currentProductData;
       if (!p) return;
-      // 1) Swap main image to the selected color's image
+      // 1) Swap main image to the selected color's image without breaking gallery idx
+      const colorRadio = document.querySelector('input[name="product_color_0"]:checked');
+      const radioImg = colorRadio ? colorRadio.getAttribute('data-image') : null;
       const cmap = p.color_images || {};
-      const url = color ? cmap[color] : null;
-      const mainImg = document.getElementById('pMain');
-      if (url && mainImg && mainImg.getAttribute('src') !== url) {
-        mainImg.src = url;
-        document.querySelectorAll('.p-thumb').forEach(function(t) {
-          const im = t.querySelector('img');
-          t.classList.toggle('active', !!im && im.getAttribute('src') === url);
-        });
-        const lbImgEl = document.getElementById('lbImg');
-        if (lbImgEl) lbImgEl.src = url;
+      const url = radioImg || (color ? cmap[color] : null);
+      if (url && typeof window.switchMainProductImage === 'function') {
+        window.switchMainProductImage(url);
       }
       // 2) Re-base the quantity offers on the selected variant price
       const base = Number(p.price_after || p.price || 0);
@@ -2532,8 +2844,11 @@
               name: i.name || 'منتج',
               price: i.price,
               qty: i.qty,
+              image: i.image || null,
               selectedSize: i.selectedSize || null,
               selectedColor: i.selectedColor || null,
+              selectedColorImage: i.selectedColorImage || null,
+              selectedVariantImage: i.selectedVariantImage || null,
               options: i.options || null,
               piecesSelections: i.piecesSelections || null
             };

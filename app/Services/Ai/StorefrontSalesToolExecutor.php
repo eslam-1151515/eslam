@@ -297,7 +297,7 @@ class StorefrontSalesToolExecutor
 
                     $varParts = [];
                     $requiredVars = [];
-                    $colors = array_values(array_filter((array) ($p->colors ?? [])));
+                    $colors = Product::extractColorNames($p->colors);
                     if (!empty($colors)) {
                         $varParts[] = 'ألوان: ' . implode('/', array_slice($colors, 0, 5));
                         $requiredVars[] = 'اللون (' . count($colors) . ' اختيار)';
@@ -309,11 +309,12 @@ class StorefrontSalesToolExecutor
                     }
                     $customVariants = is_array($p->custom_variants) ? $p->custom_variants : [];
                     foreach (array_slice($customVariants, 0, 2) as $cv) {
-                        if (!empty($cv['name']) && !empty($cv['values']) && is_array($cv['values'])) {
-                            $sampleVals = array_slice($cv['values'], 0, 5);
-                            $more = count($cv['values']) > 5 ? '...' : '';
+                        $cvVals = Product::extractCustomVariantValueNames($cv['values'] ?? []);
+                        if (!empty($cv['name']) && !empty($cvVals)) {
+                            $sampleVals = array_slice($cvVals, 0, 5);
+                            $more = count($cvVals) > 5 ? '...' : '';
                             $varParts[] = "{$cv['name']}: " . implode('/', $sampleVals) . $more;
-                            $requiredVars[] = "{$cv['name']} (" . count($cv['values']) . ' اختيار)';
+                            $requiredVars[] = "{$cv['name']} (" . count($cvVals) . ' اختيار)';
                         }
                     }
                     $varStr = !empty($varParts) ? ' | ' . implode(' • ', $varParts) : '';
@@ -534,7 +535,7 @@ class StorefrontSalesToolExecutor
                 (string) $product->name,
                 strip_tags((string) $product->description),
                 (string) ($product->category?->name_ar ?: $product->category?->name ?: ''),
-                is_array($product->colors) ? implode(' ', $product->colors) : (string) $product->colors,
+                implode(' ', Product::extractColorNames($product->colors)),
                 is_array($product->sizes) ? implode(' ', $product->sizes) : (string) $product->sizes,
                 is_array($product->custom_variants) ? json_encode($product->custom_variants, JSON_UNESCAPED_UNICODE) : (string) $product->custom_variants,
             ];
@@ -690,8 +691,11 @@ class StorefrontSalesToolExecutor
         $details = array_merge($card, [
             'description' => mb_substr(trim(strip_tags((string) $product->description)), 0, 1000),
             'sizes' => array_values(array_filter((array) ($product->sizes ?? []))),
-            'colors' => array_values(array_filter((array) ($product->colors ?? []))),
-            'custom_variants' => $customVariants,
+            'colors' => Product::extractColorNames($product->colors),
+            'custom_variants' => array_map(function ($cv) {
+                if (!is_array($cv)) return $cv;
+                return array_merge($cv, ['values' => Product::extractCustomVariantValueNames($cv['values'] ?? [])]);
+            }, $customVariants),
             'variants_in_stock_count' => count($inStockVariants),
             'variants_out_of_stock_count' => count($outOfStockVariants),
             'variants_stock_sample' => array_slice($inStockVariants, 0, 60),
@@ -1549,7 +1553,7 @@ class StorefrontSalesToolExecutor
             // 2. تطابق بالبحث عن القيمة داخل أي متغير مخصص (يحل مشكلة الكود / الأكواد)
             if (!$matchedCv) {
                 foreach ($customVariants as $cv) {
-                    $vals = is_array($cv['values'] ?? null) ? $cv['values'] : [];
+                    $vals = Product::extractCustomVariantValueNames($cv['values'] ?? []);
                     foreach ($vals as $candidateVal) {
                         if ($this->normalizeArabicSearch((string) $candidateVal) === $normVal) {
                             $matchedCv = $cv;
@@ -1566,7 +1570,7 @@ class StorefrontSalesToolExecutor
             }
 
             if ($matchedCv && !empty($matchedCv['name'])) {
-                $vals = is_array($matchedCv['values'] ?? null) ? $matchedCv['values'] : [];
+                $vals = Product::extractCustomVariantValueNames($matchedCv['values'] ?? []);
                 foreach ($vals as $candidateVal) {
                     if ($this->normalizeArabicSearch((string) $candidateVal) === $normVal) {
                         $matchedVal = (string) $candidateVal;
@@ -1587,7 +1591,7 @@ class StorefrontSalesToolExecutor
         $options = $this->normalizeProductOptions($product, $options);
         $missing = [];
         $sizes = array_values(array_filter((array) ($product->sizes ?? [])));
-        $colors = array_values(array_filter((array) ($product->colors ?? [])));
+        $colors = Product::extractColorNames($product->colors);
         $customVariants = is_array($product->custom_variants) ? $product->custom_variants : [];
 
         if (!empty($sizes) && empty($size)) {
@@ -1597,7 +1601,8 @@ class StorefrontSalesToolExecutor
             $missing[] = 'اللون';
         }
         foreach ($customVariants as $cv) {
-            if (!empty($cv['name']) && !empty($cv['values']) && count($cv['values']) > 0) {
+            $cvVals = Product::extractCustomVariantValueNames($cv['values'] ?? []);
+            if (!empty($cv['name']) && !empty($cvVals)) {
                 if (empty($options[$cv['name']])) {
                     $missing[] = $cv['name'];
                 }
@@ -1754,7 +1759,7 @@ class StorefrontSalesToolExecutor
         $price = (int) round($this->resolveBasePrice($product, $dialectMeta['currency'], $tenant, 'price'));
         $priceBefore = (int) round($this->resolveBasePrice($product, $dialectMeta['currency'], $tenant, 'price_before'));
         $sizes = array_values(array_filter((array) ($product->sizes ?? [])));
-        $colors = array_values(array_filter((array) ($product->colors ?? [])));
+        $colors = Product::extractColorNames($product->colors);
         $customVariants = is_array($product->custom_variants) ? $product->custom_variants : [];
         $requiredVariants = [];
         if (!empty($sizes)) {
@@ -1764,7 +1769,8 @@ class StorefrontSalesToolExecutor
             $requiredVariants[] = 'اللون';
         }
         foreach ($customVariants as $cv) {
-            if (!empty($cv['name']) && !empty($cv['values']) && count($cv['values']) > 0) {
+            $cvVals = Product::extractCustomVariantValueNames($cv['values'] ?? []);
+            if (!empty($cv['name']) && !empty($cvVals)) {
                 $requiredVariants[] = $cv['name'];
             }
         }
@@ -1799,22 +1805,47 @@ class StorefrontSalesToolExecutor
     private function collectProductImages(Product $product): array
     {
         $images = [];
-        if ($product->image_display_url) {
+        $urlIndex = [];
+        $defaultLabel = $product->name;
+        $pushUnique = function (?string $url, string $label, bool $isSpecific = false) use (&$images, &$urlIndex, $product, $defaultLabel): void {
+            if (!$url) return;
+            $finalLabel = $label ?: $defaultLabel;
+            if (isset($urlIndex[$url])) {
+                // لو الصورة اتسجلت الأول باسم المنتج العام وبعدين لقينا لها وسم لون/كود محدد، نرقّي الاسم للوسم المحدد
+                $existingIdx = $urlIndex[$url];
+                if ($isSpecific && $images[$existingIdx]['label'] === $defaultLabel) {
+                    $images[$existingIdx]['label'] = $finalLabel;
+                }
+                return;
+            }
+            $urlIndex[$url] = count($images);
             $images[] = [
-                'url' => $product->image_display_url,
-                'label' => $product->name,
+                'url' => $url,
+                'label' => $finalLabel,
                 'product_id' => $product->id,
             ];
-        }
+        };
+
+        $pushUnique($product->image_display_url, $defaultLabel, false);
 
         foreach ($product->images as $img) {
-            $url = Product::resolveImageUrl($img->image_path);
-            if ($url) {
-                $images[] = [
-                    'url' => $url,
-                    'label' => $img->variant_label ?: $product->name,
-                    'product_id' => $product->id,
-                ];
+            $lbl = trim((string) ($img->variant_label ?? ''));
+            $pushUnique(Product::resolveImageUrl($img->image_path), $lbl !== '' ? $lbl : $defaultLabel, $lbl !== '');
+        }
+
+        // إضافة صور الألوان المربوطة مباشرة
+        foreach (Product::normalizeColorsForOutput($product->colors) as $colorEntry) {
+            if (!empty($colorEntry['image'])) {
+                $pushUnique($colorEntry['image'], $colorEntry['name'], true);
+            }
+        }
+
+        // إضافة صور المتغيرات المخصصة المربوطة مباشرة
+        foreach (Product::normalizeCustomVariantsForOutput($product->custom_variants) as $cvEntry) {
+            foreach ($cvEntry['values'] as $valEntry) {
+                if (!empty($valEntry['image'])) {
+                    $pushUnique($valEntry['image'], $valEntry['name'], true);
+                }
             }
         }
 

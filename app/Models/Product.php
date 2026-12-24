@@ -49,6 +49,10 @@ class Product extends Model
     {
         if (!$path) return null;
 
+        if (str_starts_with($path, 'data:image/') || str_starts_with($path, 'data:')) {
+            return $path;
+        }
+
         if (str_starts_with($path, 'http://') || str_starts_with($path, 'https://')) {
             return $path;
         }
@@ -136,6 +140,222 @@ class Product extends Model
         return $paths;
     }
 
+    public static function extractCustomVariantValueNames(mixed $values): array
+    {
+        if (is_string($values)) {
+            $decoded = json_decode($values, true);
+            $values = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($values)) {
+            return [];
+        }
+
+        $names = [];
+        foreach ($values as $item) {
+            if (is_string($item) || is_numeric($item)) {
+                $name = trim((string) $item);
+            } elseif (is_array($item)) {
+                $name = trim((string) ($item['name'] ?? $item['label'] ?? $item['value'] ?? ''));
+            } elseif (is_object($item)) {
+                $name = trim((string) ($item->name ?? $item->label ?? $item->value ?? ''));
+            } else {
+                $name = '';
+            }
+            if ($name !== '' && !in_array($name, $names, true)) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    public static function extractCustomVariantImagePaths(mixed $customVariants): array
+    {
+        if (is_string($customVariants)) {
+            $decoded = json_decode($customVariants, true);
+            $customVariants = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($customVariants)) {
+            return [];
+        }
+
+        $paths = [];
+        foreach ($customVariants as $variant) {
+            if (is_object($variant)) {
+                $variant = (array) $variant;
+            }
+            if (!is_array($variant)) {
+                continue;
+            }
+            $values = $variant['values'] ?? [];
+            if (is_string($values)) {
+                $values = json_decode($values, true) ?: [];
+            }
+            if (!is_array($values)) {
+                continue;
+            }
+            foreach ($values as $item) {
+                $img = null;
+                if (is_array($item)) {
+                    $img = $item['image'] ?? $item['image_path'] ?? null;
+                } elseif (is_object($item)) {
+                    $img = $item->image ?? $item->image_path ?? null;
+                }
+                if (is_string($img)) {
+                    $clean = trim($img);
+                    if ($clean !== '' && !in_array($clean, $paths, true)) {
+                        $paths[] = $clean;
+                    }
+                }
+            }
+        }
+
+        return $paths;
+    }
+
+    public static function normalizeColorsForOutput(mixed $colors): array
+    {
+        if (is_string($colors)) {
+            $decoded = json_decode($colors, true);
+            $colors = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($colors)) {
+            return [];
+        }
+
+        $result = [];
+        foreach ($colors as $item) {
+            if (is_string($item) || is_numeric($item)) {
+                $name = trim((string) $item);
+                if ($name !== '') {
+                    $result[] = ['name' => $name, 'image' => null];
+                }
+            } elseif (is_array($item)) {
+                $name = trim((string) ($item['name'] ?? $item['label'] ?? $item['color'] ?? ''));
+                $img = $item['image'] ?? $item['image_path'] ?? null;
+                if ($name !== '') {
+                    $result[] = [
+                        'name' => $name,
+                        'image' => (is_string($img) && trim($img) !== '') ? static::resolveImageUrl(trim($img)) : null,
+                    ];
+                }
+            } elseif (is_object($item)) {
+                $name = trim((string) ($item->name ?? $item->label ?? $item->color ?? ''));
+                $img = $item->image ?? $item->image_path ?? null;
+                if ($name !== '') {
+                    $result[] = [
+                        'name' => $name,
+                        'image' => (is_string($img) && trim($img) !== '') ? static::resolveImageUrl(trim($img)) : null,
+                    ];
+                }
+            }
+        }
+
+        return array_values($result);
+    }
+
+    public static function normalizeCustomVariantsForOutput(mixed $customVariants): array
+    {
+        if (is_string($customVariants)) {
+            $decoded = json_decode($customVariants, true);
+            $customVariants = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($customVariants)) {
+            return [];
+        }
+
+        $result = [];
+        foreach ($customVariants as $variant) {
+            if (is_object($variant)) {
+                $variant = (array) $variant;
+            }
+            if (!is_array($variant)) {
+                continue;
+            }
+            $vName = trim((string) ($variant['name'] ?? ''));
+            $rawVals = $variant['values'] ?? [];
+            if (is_string($rawVals)) {
+                $rawVals = json_decode($rawVals, true) ?: [];
+            }
+            if ($vName === '' || !is_array($rawVals)) {
+                continue;
+            }
+
+            $values = [];
+            foreach ($rawVals as $item) {
+                if (is_string($item) || is_numeric($item)) {
+                    $name = trim((string) $item);
+                    if ($name !== '') {
+                        $values[] = ['name' => $name, 'image' => null];
+                    }
+                } elseif (is_array($item)) {
+                    $name = trim((string) ($item['name'] ?? $item['label'] ?? $item['value'] ?? ''));
+                    $img = $item['image'] ?? $item['image_path'] ?? null;
+                    if ($name !== '') {
+                        $values[] = [
+                            'name' => $name,
+                            'image' => (is_string($img) && trim($img) !== '') ? static::resolveImageUrl(trim($img)) : null,
+                        ];
+                    }
+                } elseif (is_object($item)) {
+                    $name = trim((string) ($item->name ?? $item->label ?? $item->value ?? ''));
+                    $img = $item->image ?? $item->image_path ?? null;
+                    if ($name !== '') {
+                        $values[] = [
+                            'name' => $name,
+                            'image' => (is_string($img) && trim($img) !== '') ? static::resolveImageUrl(trim($img)) : null,
+                        ];
+                    }
+                }
+            }
+
+            if (!empty($values)) {
+                $result[] = [
+                    'name' => $vName,
+                    'values' => $values,
+                ];
+            }
+        }
+
+        return array_values($result);
+    }
+
+    public function getColorsAttribute($value)
+    {
+        $colors = is_string($value) ? json_decode($value, true) : $value;
+        if (!is_array($colors)) {
+            return $colors;
+        }
+
+        return array_map(function ($c) {
+            if (is_array($c) && !empty($c['image'])) {
+                $c['image'] = static::resolveImageUrl($c['image']);
+            }
+            return $c;
+        }, $colors);
+    }
+
+    public function getCustomVariantsAttribute($value)
+    {
+        $variants = is_string($value) ? json_decode($value, true) : $value;
+        if (!is_array($variants)) {
+            return $variants;
+        }
+
+        return array_map(function ($variant) {
+            if (!is_array($variant) || !isset($variant['values']) || !is_array($variant['values'])) {
+                return $variant;
+            }
+            $variant['values'] = array_map(function ($v) {
+                if (is_array($v) && !empty($v['image'])) {
+                    $v['image'] = static::resolveImageUrl($v['image']);
+                }
+                return $v;
+            }, $variant['values']);
+            return $variant;
+        }, $variants);
+    }
+
     public function getImageDisplayUrlAttribute()
     {
         $path = $this->main_image_path ?: $this->image_url;
@@ -150,6 +370,12 @@ class Product extends Model
             $colorImgs = static::extractColorImagePaths($this->colors);
             if (!empty($colorImgs)) {
                 $path = $colorImgs[0];
+            }
+        }
+        if (!$path) {
+            $cvImgs = static::extractCustomVariantImagePaths($this->custom_variants);
+            if (!empty($cvImgs)) {
+                $path = $cvImgs[0];
             }
         }
         return static::resolveImageUrl($path);

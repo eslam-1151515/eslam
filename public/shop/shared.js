@@ -1945,6 +1945,40 @@ window.openQuickAddModal = function(productId) {
     </div>
   `;
 
+  // Quick Add Modal helpers for color-to-image binding & safe escaping
+  const qmResolveImg = (url) => {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
+      return trimmed;
+    }
+    return '/storage/' + trimmed;
+  };
+  const qmEscapeAttr = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  const qmNormalizeColors = (colors, colorImagesMap) => {
+    let raw = colors || [];
+    if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (e) { raw = []; } }
+    if (!Array.isArray(raw)) return [];
+    const cmap = (colorImagesMap && typeof colorImagesMap === 'object') ? colorImagesMap : {};
+    return raw.map(c => {
+      if (typeof c === 'object' && c !== null) {
+        const name = String(c.name || c.label || c.color || '').trim();
+        const img = qmResolveImg(c.image || c.image_path || cmap[name] || '');
+        return { name, image: img || null };
+      }
+      const name = String(c || '').trim();
+      return { name, image: qmResolveImg(cmap[name] || '') || null };
+    }).filter(c => c.name !== '');
+  };
+  window.qmResolveImg = qmResolveImg;
+  window.qmNormalizeColors = qmNormalizeColors;
+
   // Fetch product data from public-api
   var API = window.API_BASE || '/public-api';
   fetch(API + '/products/' + productId)
@@ -1974,8 +2008,10 @@ window.openQuickAddModal = function(productId) {
         return;
       }
 
+      const normalizedColors = qmNormalizeColors(p.colors, p.color_images);
       const hasSizes = p.sizes && p.sizes.length > 0;
-      const hasColors = p.colors && p.colors.length > 0;
+      const hasColors = normalizedColors.length > 0;
+      const defaultQmImg = qmResolveImg(p.image_url) || '/shop/placeholder.jpg';
 
       const fmt = (n) => {
         return formatEGP(n);
@@ -1983,7 +2019,7 @@ window.openQuickAddModal = function(productId) {
 
       let html = `
         <div class="quick-modal-product-info" style="display:flex; gap:16px; margin-bottom:20px; border-bottom:1px solid #f1f5f9; padding-bottom:16px; align-items: flex-start;">
-          <img id="qm-image" src="${p.image_url || '/shop/placeholder.jpg'}" style="width:90px; height:90px; object-fit:cover; border-radius:12px; border:1px solid #e2e8f0;" onerror="this.src='/shop/placeholder.jpg'">
+          <img id="qm-image" src="${qmEscapeAttr(defaultQmImg)}" data-default-src="${qmEscapeAttr(defaultQmImg)}" style="width:90px; height:90px; object-fit:cover; border-radius:12px; border:1px solid #e2e8f0; transition:all 0.2s;" onerror="this.src='/shop/placeholder.jpg'">
           <div style="flex:1;">
             <h3 id="qm-name" style="margin:0 0 8px 0; font-size:1.05rem; color:#1e293b; line-height:1.4; font-weight:700;">${p.name}</h3>
             <div style="display:flex; align-items:baseline; gap:8px;">
@@ -2001,8 +2037,8 @@ window.openQuickAddModal = function(productId) {
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 ${p.sizes.map((sz) => `
                   <label class="qm-option-label" style="cursor:pointer; position:relative;">
-                    <input type="radio" name="qm_size" value="${sz}" style="display:none;" onchange="updateQmVariantAvailability()">
-                    <span class="qm-variant-btn">${sz}</span>
+                    <input type="radio" name="qm_size" value="${qmEscapeAttr(sz)}" style="display:none;" onchange="updateQmVariantAvailability()">
+                    <span class="qm-variant-btn">${qmEscapeAttr(sz)}</span>
                   </label>
                 `).join('')}
               </div>
@@ -2015,10 +2051,13 @@ window.openQuickAddModal = function(productId) {
             <div style="margin-bottom:16px;">
               <label style="display:block; font-weight:700; margin-bottom:8px; font-size:0.9rem; color:#334155;">اللون <span style="color:#ef4444;">*</span></label>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                ${p.colors.map((col) => `
+                ${normalizedColors.map((col) => `
                   <label class="qm-option-label" style="cursor:pointer; position:relative;">
-                    <input type="radio" name="qm_color" value="${col}" style="display:none;" onchange="updateQmVariantAvailability()">
-                    <span class="qm-variant-btn">${col}</span>
+                    <input type="radio" name="qm_color" value="${qmEscapeAttr(col.name)}" data-image="${qmEscapeAttr(col.image || '')}" style="display:none;" onchange="updateQmVariantAvailability()">
+                    <span class="qm-variant-btn" style="display:inline-flex;align-items:center;gap:6px;">
+                      ${col.image ? `<img class="qm-color-thumb" src="${qmEscapeAttr(col.image)}" alt="${qmEscapeAttr(col.name)}" style="width:26px;height:26px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;" onerror="this.style.display='none';">` : ''}
+                      <span>${qmEscapeAttr(col.name)}</span>
+                    </span>
                   </label>
                 `).join('')}
               </div>
@@ -2054,13 +2093,24 @@ window.updateQmVariantAvailability = function() {
   if (typeof stock === 'string') {
     try { stock = JSON.parse(stock); } catch(e) { stock = []; }
   }
+  const normalizedColors = (typeof window.qmNormalizeColors === 'function')
+    ? window.qmNormalizeColors(p.colors, p.color_images)
+    : [];
   const hasSizes = p.sizes && p.sizes.length > 0;
-  const hasColors = p.colors && p.colors.length > 0;
+  const hasColors = normalizedColors.length > 0;
 
   const sizeInput = document.querySelector('input[name="qm_size"]:checked');
   const colorInput = document.querySelector('input[name="qm_color"]:checked');
   const selectedSize = sizeInput ? sizeInput.value : null;
   const selectedColor = colorInput ? colorInput.value : null;
+
+  // تبديل صورة المنتج داخل النافذة السريعة فور اختيار اللون
+  const qmImgEl = document.getElementById('qm-image');
+  if (qmImgEl) {
+    const colImg = colorInput ? colorInput.getAttribute('data-image') : '';
+    const defaultSrc = qmImgEl.getAttribute('data-default-src') || qmImgEl.src;
+    qmImgEl.src = colImg || defaultSrc;
+  }
 
   const sizeInputs = document.querySelectorAll('input[name="qm_size"]');
   const colorInputs = document.querySelectorAll('input[name="qm_color"]');
@@ -2116,8 +2166,8 @@ window.updateQmVariantAvailability = function() {
   } else if (!selectedColor && hasSizes) {
     sizeInputs.forEach(inputEl => {
       if (hasColors) {
-        const allOut = p.colors.every(col => {
-          const found = stock.find(s => s.size === inputEl.value && s.color === col);
+        const allOut = normalizedColors.every(col => {
+          const found = stock.find(s => s.size === inputEl.value && s.color === col.name);
           const qty = found ? found.qty : (p.stock !== undefined ? p.stock : 100);
           return qty !== null && qty !== undefined && qty !== '' && Number(qty) <= 0;
         });
@@ -2134,11 +2184,15 @@ window.updateQmVariantAvailability = function() {
 window.submitQmAddToCart = function() {
   if (!window.currentQmProduct) return;
   const p = window.currentQmProduct;
+  const normalizedColors = (typeof window.qmNormalizeColors === 'function')
+    ? window.qmNormalizeColors(p.colors, p.color_images)
+    : [];
   const hasSizes = p.sizes && p.sizes.length > 0;
-  const hasColors = p.colors && p.colors.length > 0;
+  const hasColors = normalizedColors.length > 0;
 
   let selectedSize = null;
   let selectedColor = null;
+  let selectedColorImage = null;
   let isValid = true;
 
   if (hasSizes) {
@@ -2156,6 +2210,7 @@ window.submitQmAddToCart = function() {
     const colorInput = document.querySelector('input[name="qm_color"]:checked');
     if (colorInput) {
       selectedColor = colorInput.value;
+      selectedColorImage = colorInput.getAttribute('data-image') || null;
       document.getElementById('qm-color-error').style.display = 'none';
     } else {
       document.getElementById('qm-color-error').style.display = 'block';
@@ -2176,16 +2231,19 @@ window.submitQmAddToCart = function() {
   }
 
   if (typeof BirdCart !== 'undefined' && BirdCart.addToCart) {
+    const fallbackImg = (typeof window.qmResolveImg === 'function') ? window.qmResolveImg(p.image_url) : p.image_url;
     window.BirdCart.addToCart({
       id: p.id,
       name: p.name,
       price: variantPrice,
-      image: p.image_url || null,
+      image: selectedColorImage || fallbackImg || null,
       shipping_type: p.shipping_type || 'free',
       price_before: p.price_before || 0,
       qty: 1,
       selectedSize: selectedSize,
       selectedColor: selectedColor,
+      selectedColorImage: selectedColorImage || null,
+      selectedVariantImage: selectedColorImage || null,
     });
 
     if (typeof updateCartCount === 'function') updateCartCount();

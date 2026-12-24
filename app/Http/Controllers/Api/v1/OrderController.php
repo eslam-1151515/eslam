@@ -839,6 +839,8 @@ class OrderController extends Controller
                     foreach (($variant['values'] ?? []) as $val) {
                         if (is_scalar($val)) {
                             $allowedValues[] = trim((string) $val);
+                        } elseif (is_array($val) && isset($val['name']) && is_scalar($val['name'])) {
+                            $allowedValues[] = trim((string) $val['name']);
                         }
                     }
                     break;

@@ -27,6 +27,191 @@ const InputField = ({ label, name, data, setData, errors, type = 'text', require
     </div>
 );
 
+const fallbackCompress = (file, maxWidth, quality, resolve) => {
+    try {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            let { width, height } = img;
+            if (width > maxWidth || height > maxWidth) {
+                if (width > height) {
+                    height = Math.round((height * maxWidth) / width);
+                    width = maxWidth;
+                } else {
+                    width = Math.round((width * maxWidth) / height);
+                    height = maxWidth;
+                }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+            canvas.toBlob((blob) => {
+                if (blob && blob.size < file.size) {
+                    const cleanName = (file.name || 'image').replace(/\.[^/.]+$/, '') + '.jpg';
+                    resolve(new File([blob], cleanName, { type: 'image/jpeg', lastModified: Date.now() }));
+                } else {
+                    resolve(file);
+                }
+            }, 'image/jpeg', quality);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+        img.src = url;
+    } catch (e) {
+        resolve(file);
+    }
+};
+
+const compressImage = (file, maxWidth = 1600, quality = 0.8) => {
+    return new Promise((resolve) => {
+        if (!file || !file.type || !file.type.startsWith('image/')) return resolve(file);
+        if (file.type === 'image/svg+xml' || file.type === 'image/gif') return resolve(file);
+        if (file.size < 300 * 1024) return resolve(file);
+
+        if (typeof createImageBitmap === 'function') {
+            createImageBitmap(file)
+                .then((bitmap) => {
+                    let { width, height } = bitmap;
+                    if (width > maxWidth || height > maxWidth) {
+                        if (width > height) {
+                            height = Math.round((height * maxWidth) / width);
+                            width = maxWidth;
+                        } else {
+                            width = Math.round((width * maxWidth) / height);
+                            height = maxWidth;
+                        }
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
+                    bitmap.close();
+                    canvas.toBlob((blob) => {
+                        if (blob && blob.size < file.size) {
+                            const cleanName = (file.name || 'image').replace(/\.[^/.]+$/, '') + '.jpg';
+                            resolve(new File([blob], cleanName, { type: 'image/jpeg', lastModified: Date.now() }));
+                        } else {
+                            resolve(file);
+                        }
+                    }, 'image/jpeg', quality);
+                })
+                .catch(() => fallbackCompress(file, maxWidth, quality, resolve));
+            return;
+        }
+        fallbackCompress(file, maxWidth, quality, resolve);
+    });
+};
+
+const isPendingImageRef = (val) => {
+    if (!val || typeof val !== 'string') return false;
+    return val === '__main__' || /^__gallery_\d+__$/.test(val);
+};
+
+const normalizeStorageValue = (url) => {
+    if (!url || typeof url !== 'string') return null;
+    const trimmed = url.trim();
+    if (!trimmed) return null;
+    if (isPendingImageRef(trimmed)) return trimmed;
+    const storageMatch = trimmed.match(/^https?:\/\/[^/]+(\/storage\/.+)$/i);
+    if (storageMatch) return storageMatch[1];
+    if (
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('data:') ||
+        trimmed.startsWith('blob:') ||
+        trimmed.startsWith('/')
+    ) {
+        return trimmed;
+    }
+    return `/storage/${trimmed}`;
+};
+
+const normalizeComparableUrl = (url) => {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed) return '';
+    if (isPendingImageRef(trimmed)) return trimmed;
+    const storageMatch = trimmed.match(/^https?:\/\/[^/]+(\/storage\/.+)$/i);
+    if (storageMatch) return storageMatch[1].split('?')[0];
+    if (trimmed.startsWith('/storage/')) return trimmed.split('?')[0];
+    if (
+        !trimmed.startsWith('http://') &&
+        !trimmed.startsWith('https://') &&
+        !trimmed.startsWith('blob:') &&
+        !trimmed.startsWith('data:') &&
+        !trimmed.startsWith('/')
+    ) {
+        return `/storage/${trimmed}`.split('?')[0];
+    }
+    return trimmed.split('?')[0];
+};
+
+const formatImageUrl = (url) => {
+    if (!url || typeof url !== 'string') return null;
+    const trimmed = url.trim();
+    if (!trimmed) return null;
+    if (
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('data:') ||
+        trimmed.startsWith('blob:') ||
+        trimmed.startsWith('/')
+    ) {
+        return trimmed;
+    }
+    return `/storage/${trimmed}`;
+};
+
+const getItemName = (item) => {
+    if (typeof item === 'string' || typeof item === 'number') return String(item).trim();
+    if (item && typeof item === 'object') {
+        return String(item.name || item.label || item.color || item.value || '').trim();
+    }
+    return '';
+};
+
+const normalizeColorItems = (val) => {
+    if (!val) return [];
+    let arr = val;
+    if (typeof val === 'string') {
+        try { arr = JSON.parse(val); } catch (e) { return []; }
+    }
+    if (!Array.isArray(arr)) return [];
+    return arr
+        .map((item) => {
+            const name = getItemName(item);
+            if (!name) return null;
+            const rawImg = item && typeof item === 'object' ? (item.image || item.image_path || null) : null;
+            return { name, image: rawImg ? normalizeStorageValue(rawImg) : null };
+        })
+        .filter(Boolean);
+};
+
+const normalizeCustomVariantItems = (val) => {
+    if (!val) return [];
+    let arr = val;
+    if (typeof val === 'string') {
+        try { arr = JSON.parse(val); } catch (e) { return []; }
+    }
+    if (!Array.isArray(arr)) return [];
+    return arr
+        .filter((cv) => cv && typeof cv === 'object')
+        .map((cv) => ({
+            name: String(cv.name || ''),
+            values: Array.isArray(cv.values)
+                ? cv.values
+                    .map((v) => {
+                        const name = getItemName(v);
+                        if (!name) return null;
+                        const rawImg = v && typeof v === 'object' ? (v.image || v.image_path || null) : null;
+                        return { name, image: rawImg ? normalizeStorageValue(rawImg) : null };
+                    })
+                    .filter(Boolean)
+                : [],
+        }));
+};
+
 export default function ProductCreate({ categories, duplicateFrom, allProducts = [], currencyConfig = {} }) {
     const baseCurrency = currencyConfig.base_currency || 'EGP';
     const exchangeRates = currencyConfig.exchange_rates || { USD: 1, SAR: 3.75, EGP: 50 };
@@ -64,17 +249,15 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
         }
     };
 
-    const initialGalleryPreviews = duplicateFrom?.images
-        ? duplicateFrom.images.map(img => {
-            const p = img.image_path;
-            return (p.startsWith('http://') || p.startsWith('https://') || p.startsWith('/')) ? p : `/storage/${p}`;
-        })
+    const initialExistingGalleryPaths = duplicateFrom?.images
+        ? duplicateFrom.images.map(img => img.image_path).filter(Boolean)
         : [];
 
     const [mainImagePreview, setMainImagePreview] = useState(getProductImage(duplicateFrom));
     const mainImageRef = useRef(null);
     const galleryInputRef = useRef(null);
-    
+    const variantFileInputRef = useRef(null);
+
     const [sizeInput, setSizeInput] = useState('');
     const [colorInput, setColorInput] = useState('');
     const [customVariantInputs, setCustomVariantInputs] = useState({});
@@ -82,10 +265,17 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
     // Extra Features States
     const [priceTiers, setPriceTiers] = useState(parseJSON(duplicateFrom?.price_tiers));
     const [variantsStock, setVariantsStock] = useState(parseJSON(duplicateFrom?.variants_stock));
-    const [galleryPreviews, setGalleryPreviews] = useState(initialGalleryPreviews);
+    // فصل صور المعرض المنسوخة (existing_gallery) عن الصور الجديدة (gallery) لضمان تطابق فهارس __gallery_N__
+    const [existingGalleryPaths, setExistingGalleryPaths] = useState(initialExistingGalleryPaths);
+    const [galleryPreviews, setGalleryPreviews] = useState([]);
     const [showVariantsStockSection, setShowVariantsStockSection] = useState(false);
 
-    const { data, setData, post, processing, errors } = useForm({
+    // Unified Variant/Color Image Modal State
+    const [selectingImageTarget, setSelectingImageTarget] = useState(null);
+    const [uploadingVariantImage, setUploadingVariantImage] = useState(false);
+    const [isCompressingImages, setIsCompressingImages] = useState(false);
+
+    const { data, setData, post, processing, errors, transform, progress } = useForm({
         name: duplicateFrom ? (duplicateFrom.name + ' (نسخة)') : '',
         description: duplicateFrom ? (duplicateFrom.description || '') : '',
         price_before: Number(duplicateFrom?.price_before) > 0 ? Math.round(Number(duplicateFrom.price_before)) : '',
@@ -97,16 +287,99 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
         main_image: null,
         existing_main_image: duplicateFrom ? (duplicateFrom.main_image_path || duplicateFrom.image_url) : null,
         gallery: [],
-        existing_gallery: duplicateFrom?.images ? duplicateFrom.images.map(img => img.image_path) : [],
+        existing_gallery: initialExistingGalleryPaths,
         sizes: parseJSON(duplicateFrom?.sizes),
-        colors: parseJSON(duplicateFrom?.colors),
-        custom_variants: parseJSON(duplicateFrom?.custom_variants),
+        colors: normalizeColorItems(duplicateFrom?.colors),
+        custom_variants: normalizeCustomVariantItems(duplicateFrom?.custom_variants),
         price_tiers_json: duplicateFrom?.price_tiers ? (typeof duplicateFrom.price_tiers === 'string' ? duplicateFrom.price_tiers : JSON.stringify(duplicateFrom.price_tiers)) : '[]',
         variants_stock: duplicateFrom?.variants_stock ? (typeof duplicateFrom.variants_stock === 'string' ? duplicateFrom.variants_stock : JSON.stringify(duplicateFrom.variants_stock)) : '',
         upsell_ids: (duplicateFrom?.upsells || []).map(p => p.id),
         cross_sell_ids: (duplicateFrom?.cross_sells || duplicateFrom?.crossSells || []).map(p => p.id),
         currency_prices: duplicateFrom?.currency_prices || { SAR: '', USD: '', EGP: '' },
     });
+
+    const resolveVariantImagePreview = (imgRef) => {
+        if (!imgRef || typeof imgRef !== 'string') return null;
+        const trimmed = imgRef.trim();
+        if (!trimmed) return null;
+        if (trimmed === '__main__') return mainImagePreview || null;
+        const m = trimmed.match(/^__gallery_(\d+)__$/);
+        if (m) return galleryPreviews[Number(m[1])] || null;
+        return formatImageUrl(trimmed);
+    };
+
+    const addColor = (name) => {
+        const trimmed = (name || '').trim();
+        if (!trimmed) return;
+        const exists = (data.colors || []).some(c => getItemName(c) === trimmed);
+        if (!exists) {
+            setData('colors', [...(data.colors || []), { name: trimmed, image: null }]);
+            setColorInput('');
+        }
+    };
+
+    const removeColor = (idx) => {
+        setData('colors', (data.colors || []).filter((_, i) => i !== idx));
+    };
+
+    const applyImageToTarget = (imgValue) => {
+        if (!selectingImageTarget) return;
+        const formatted = imgValue
+            ? (isPendingImageRef(imgValue) ? imgValue : normalizeStorageValue(imgValue))
+            : null;
+
+        if (selectingImageTarget.type === 'color') {
+            const newColors = (data.colors || []).map((col, i) => {
+                if (i !== selectingImageTarget.index) return col;
+                return { name: getItemName(col), image: formatted };
+            });
+            setData('colors', newColors);
+        } else if (selectingImageTarget.type === 'custom') {
+            const { variantIdx, valueIdx } = selectingImageTarget;
+            const newCv = (data.custom_variants || []).map((variant, vi) => {
+                if (vi !== variantIdx) return variant;
+                return {
+                    ...variant,
+                    values: (variant.values || []).map((valObj, vali) => {
+                        if (vali !== valueIdx) return valObj;
+                        return { name: getItemName(valObj), image: formatted };
+                    }),
+                };
+            });
+            setData('custom_variants', newCv);
+        }
+        setSelectingImageTarget(null);
+    };
+
+    const handleVariantImageUpload = async (file) => {
+        if (!file || !selectingImageTarget) return;
+        setUploadingVariantImage(true);
+        try {
+            const compressed = await compressImage(file);
+            const formData = new FormData();
+            formData.append('image', compressed);
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            const res = await fetch('/admin/products/upload-color-image', {
+                method: 'POST',
+                headers: {
+                    ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+                    'Accept': 'application/json',
+                },
+                body: formData,
+            });
+            const json = await res.json();
+            if (json.success && (json.image_path || json.image_url)) {
+                applyImageToTarget(json.image_path ? (`/storage/${json.image_path}`) : json.image_url);
+            } else {
+                alert('حدث خطأ أثناء رفع الصورة: ' + (json.message || ''));
+            }
+        } catch (err) {
+            alert('تعذر رفع الصورة: ' + err.message);
+        } finally {
+            setUploadingVariantImage(false);
+            if (variantFileInputRef.current) variantFileInputRef.current.value = '';
+        }
+    };
 
     const addCustomVariant = () => {
         const newCv = [...(data.custom_variants || []), { name: '', values: [] }];
@@ -128,8 +401,9 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
         if (!val) return;
         const newCv = (data.custom_variants || []).map((item, i) => {
             if (i === index) {
-                if (item.values.includes(val)) return item;
-                return { ...item, values: [...item.values, val] };
+                const exists = (item.values || []).some(v => getItemName(v) === val);
+                if (exists) return item;
+                return { ...item, values: [...(item.values || []), { name: val, image: null }] };
             }
             return item;
         });
@@ -140,44 +414,105 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
     const removeCustomVariantValue = (vIdx, valIdx) => {
         const newCv = (data.custom_variants || []).map((item, i) => {
             if (i === vIdx) {
-                return { ...item, values: item.values.filter((_, idx) => idx !== valIdx) };
+                return { ...item, values: (item.values || []).filter((_, idx) => idx !== valIdx) };
             }
             return item;
         });
         setData('custom_variants', newCv);
     };
 
-    const handleMainImage = (e) => {
-        const file = e.target.files[0];
-        if (file) {
-            setData('main_image', file);
+    const handleMainImage = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setIsCompressingImages(true);
+        try {
+            const compressed = await compressImage(file);
+            setData('main_image', compressed);
             const reader = new FileReader();
             reader.onload = (ev) => setMainImagePreview(ev.target.result);
-            reader.readAsDataURL(file);
+            reader.readAsDataURL(compressed);
+        } finally {
+            setIsCompressingImages(false);
         }
     };
 
-    const handleGalleryChange = (e) => {
-        const files = Array.from(e.target.files);
-        if (files.length > 0) {
-            const newGallery = [...(data.gallery || []), ...files];
-            setData('gallery', newGallery);
+    const readFileAsDataUrl = (file) => new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => resolve(ev.target.result);
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+    });
 
-            // Generate Previews
-            files.forEach((file) => {
-                const reader = new FileReader();
-                reader.onload = (ev) => {
-                    setGalleryPreviews(prev => [...prev, ev.target.result]);
-                };
-                reader.readAsDataURL(file);
-            });
+    const handleGalleryChange = async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length === 0) return;
+        setIsCompressingImages(true);
+        try {
+            const compressedFiles = await Promise.all(files.map(f => compressImage(f)));
+            const previews = await Promise.all(compressedFiles.map(f => readFileAsDataUrl(f)));
+            setData('gallery', [...(data.gallery || []), ...compressedFiles]);
+            setGalleryPreviews(prev => [...prev, ...previews]);
+        } finally {
+            setIsCompressingImages(false);
+            if (galleryInputRef.current) galleryInputRef.current.value = '';
         }
+    };
+
+    const removeExistingGalleryImage = (index) => {
+        const removedPath = normalizeComparableUrl(existingGalleryPaths[index]);
+        const nextExisting = existingGalleryPaths.filter((_, i) => i !== index);
+        setExistingGalleryPaths(nextExisting);
+        const clearIfMatches = (img) => (img && !isPendingImageRef(img) && normalizeComparableUrl(img) === removedPath ? null : img);
+        const updatedColors = (data.colors || []).map(col => ({
+            name: getItemName(col),
+            image: clearIfMatches(col?.image),
+        }));
+        const updatedCv = (data.custom_variants || []).map(cv => ({
+            ...cv,
+            values: (cv.values || []).map(v => ({
+                name: getItemName(v),
+                image: clearIfMatches(v?.image),
+            })),
+        }));
+        setData(prev => ({
+            ...prev,
+            existing_gallery: nextExisting,
+            colors: updatedColors,
+            custom_variants: updatedCv,
+        }));
+    };
+
+    // مهم جداً: عند حذف صورة معرض جديدة قبل الحفظ، نعدّل أرقام __gallery_N__ في الألوان والمتغيرات المخصصة معاً
+    const reindexGalleryRef = (imgRef, removedIdx) => {
+        if (!imgRef || typeof imgRef !== 'string') return imgRef;
+        const m = imgRef.match(/^__gallery_(\d+)__$/);
+        if (!m) return imgRef;
+        const refIdx = Number(m[1]);
+        if (refIdx === removedIdx) return null;
+        if (refIdx > removedIdx) return `__gallery_${refIdx - 1}__`;
+        return imgRef;
     };
 
     const removeGalleryImage = (index) => {
         const newGallery = (data.gallery || []).filter((_, i) => i !== index);
         const newPreviews = galleryPreviews.filter((_, i) => i !== index);
-        setData('gallery', newGallery);
+        const updatedColors = (data.colors || []).map(col => ({
+            name: getItemName(col),
+            image: reindexGalleryRef(col?.image, index),
+        }));
+        const updatedCv = (data.custom_variants || []).map(cv => ({
+            ...cv,
+            values: (cv.values || []).map(v => ({
+                name: getItemName(v),
+                image: reindexGalleryRef(v?.image, index),
+            })),
+        }));
+        setData(prev => ({
+            ...prev,
+            gallery: newGallery,
+            colors: updatedColors,
+            custom_variants: updatedCv,
+        }));
         setGalleryPreviews(newPreviews);
     };
 
@@ -206,10 +541,15 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
         setData('price_tiers_json', JSON.stringify(newTiers));
     };
 
-    // Variant Combinations
-    const activeSizes = data.sizes.filter(s => s.trim() !== '');
-    const activeColors = data.colors.filter(c => c.trim() !== '');
-    const activeCustomVariants = (data.custom_variants || []).filter(cv => cv.name && cv.name.trim() !== '' && cv.values && cv.values.filter(v => v.trim() !== '').length > 0);
+    // Variant Combinations (ALWAYS compares on plain string names, never images)
+    const activeSizes = (data.sizes || []).map(s => String(s || '').trim()).filter(Boolean);
+    const activeColors = (data.colors || []).map(c => getItemName(c)).filter(Boolean);
+    const activeCustomVariants = (data.custom_variants || [])
+        .map(cv => ({
+            name: String(cv?.name || '').trim(),
+            values: (cv?.values || []).map(v => getItemName(v)).filter(Boolean),
+        }))
+        .filter(cv => cv.name !== '' && cv.values.length > 0);
     const hasVariants = activeSizes.length > 0 || activeColors.length > 0 || activeCustomVariants.length > 0;
 
     const isComboEqual = (v1, v2) => {
@@ -355,9 +695,52 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
 
     const handleSubmit = (e) => {
         e.preventDefault();
+        if (isCompressingImages || uploadingVariantImage) return;
+
+        transform((currentData) => {
+            const { colors, custom_variants, ...rest } = currentData;
+            return {
+                ...rest,
+                colors_json: JSON.stringify(colors || []),
+                custom_variants: JSON.stringify(custom_variants || []),
+                variants_stock: typeof currentData.variants_stock === 'string'
+                    ? currentData.variants_stock
+                    : JSON.stringify(currentData.variants_stock || []),
+            };
+        });
+
         post('/admin/products', {
             forceFormData: true,
         });
+    };
+
+    const getAvailableProductImagesForModal = () => {
+        const list = [];
+        const seen = new Set();
+        const pushUnique = (label, preview, value) => {
+            if (!preview || !value) return;
+            const key = normalizeComparableUrl(value) || preview;
+            if (seen.has(key)) return;
+            seen.add(key);
+            list.push({ label, preview, value });
+        };
+
+        if (mainImagePreview) {
+            const mainVal = data.main_image instanceof File
+                ? '__main__'
+                : normalizeStorageValue(data.existing_main_image || mainImagePreview);
+            pushUnique('الصورة الرئيسية', mainImagePreview, mainVal);
+        }
+
+        existingGalleryPaths.forEach((p, idx) => {
+            pushUnique(`صورة معرض ${idx + 1}`, formatImageUrl(p), normalizeStorageValue(p));
+        });
+
+        galleryPreviews.forEach((prev, idx) => {
+            pushUnique(`صورة جديدة ${idx + 1}`, prev, `__gallery_${idx}__`);
+        });
+
+        return list;
     };
 
     return (
@@ -723,7 +1106,7 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
 
                             {/* Colors */}
                             <div className="space-y-3">
-                                <label className="block text-sm font-semibold text-gray-700">الألوان المتاحة</label>
+                                <label className="block text-sm font-semibold text-gray-700">الألوان المتاحة (يمكنك ربط كل لون بصورة)</label>
                                 <div className="flex gap-2">
                                     <input
                                         type="text"
@@ -733,40 +1116,57 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
                                         onKeyDown={(e) => {
                                             if (e.key === 'Enter') {
                                                 e.preventDefault();
-                                                if (colorInput.trim() && !data.colors.includes(colorInput.trim())) {
-                                                    setData('colors', [...data.colors, colorInput.trim()]);
-                                                    setColorInput('');
-                                                }
+                                                addColor(colorInput);
                                             }
                                         }}
                                         className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white"
                                     />
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            if (colorInput.trim() && !data.colors.includes(colorInput.trim())) {
-                                                setData('colors', [...data.colors, colorInput.trim()]);
-                                                setColorInput('');
-                                            }
-                                        }}
+                                        onClick={() => addColor(colorInput)}
                                         className="px-4 py-2 bg-gray-800 text-white rounded-lg text-sm font-medium hover:bg-gray-700 transition-colors"
                                     >
                                         إضافة
                                     </button>
                                 </div>
-                                <div className="flex flex-wrap gap-1.5 mt-2">
-                                    {data.colors.map((col, idx) => (
-                                        <span key={idx} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-50 text-orange-700 text-xs font-semibold border border-orange-100">
-                                            {col}
-                                            <button
-                                                type="button"
-                                                onClick={() => setData('colors', data.colors.filter(x => x !== col))}
-                                                className="text-orange-500 hover:text-orange-700 font-bold"
-                                            >
-                                                ✕
-                                            </button>
-                                        </span>
-                                    ))}
+                                <div className="flex flex-wrap gap-2 mt-2">
+                                    {(data.colors || []).map((col, idx) => {
+                                        const colName = getItemName(col);
+                                        const colImage = resolveVariantImagePreview(col?.image);
+                                        return (
+                                            <div key={idx} className="inline-flex items-center gap-2 p-1.5 pl-2.5 rounded-xl bg-orange-50/70 text-orange-900 text-xs font-semibold border border-orange-200 shadow-2xs">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectingImageTarget({ type: 'color', index: idx, label: colName, currentImage: col?.image || null })}
+                                                    className="relative w-10 h-10 rounded-lg overflow-hidden border border-dashed border-orange-300 bg-white hover:border-orange-500 flex items-center justify-center shrink-0 transition-all cursor-pointer"
+                                                    title={colImage ? 'تغيير صورة اللون' : 'ربط صورة باللون'}
+                                                >
+                                                    {colImage ? (
+                                                        <>
+                                                            <img src={colImage} alt={colName} className="w-full h-full object-cover" />
+                                                            <span className="absolute bottom-0 inset-x-0 bg-emerald-600/90 text-white text-[8px] font-bold text-center leading-tight py-0.5">✓</span>
+                                                        </>
+                                                    ) : (
+                                                        <span className="text-[9px] text-orange-600 font-bold leading-tight text-center px-0.5">ربط صورة</span>
+                                                    )}
+                                                </button>
+                                                <div className="flex flex-col">
+                                                    <span className="font-bold text-gray-800">{colName}</span>
+                                                    <span className={`text-[10px] ${colImage ? 'text-emerald-700 font-semibold' : 'text-gray-400'}`}>
+                                                        {colImage ? '✓ مربوط بصورة' : 'بدون صورة'}
+                                                    </span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removeColor(idx)}
+                                                    className="text-orange-500 hover:text-red-600 font-bold mr-1 cursor-pointer"
+                                                    title="حذف اللون"
+                                                >
+                                                    ✕
+                                                </button>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         </div>
@@ -839,19 +1239,44 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
                                                     </button>
                                                 </div>
 
-                                                <div className="flex flex-wrap gap-1.5 mt-2">
-                                                    {variant.values && variant.values.map((val, valIdx) => (
-                                                        <span key={valIdx} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-orange-100 text-orange-900 text-xs font-bold border border-orange-200 shadow-sm">
-                                                            {val}
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => removeCustomVariantValue(vIdx, valIdx)}
-                                                                className="text-orange-600 hover:text-orange-950 font-extrabold"
-                                                            >
-                                                                ✕
-                                                            </button>
-                                                        </span>
-                                                    ))}
+                                                <div className="flex flex-wrap gap-2 mt-2">
+                                                    {variant.values && variant.values.map((val, valIdx) => {
+                                                        const valName = getItemName(val);
+                                                        const valImage = resolveVariantImagePreview(val?.image);
+                                                        return (
+                                                            <div key={valIdx} className="inline-flex items-center gap-2 p-1 pl-2.5 rounded-xl bg-orange-50 text-orange-900 text-xs font-bold border border-orange-200 shadow-2xs">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setSelectingImageTarget({
+                                                                        type: 'custom',
+                                                                        variantIdx: vIdx,
+                                                                        valueIdx: valIdx,
+                                                                        label: `${variant.name || 'متغير'}: ${valName}`,
+                                                                        currentImage: val?.image || null,
+                                                                    })}
+                                                                    className="relative w-9 h-9 rounded-lg overflow-hidden border border-dashed border-orange-300 bg-white hover:border-orange-500 flex items-center justify-center shrink-0 transition-all cursor-pointer"
+                                                                    title={valImage ? 'تغيير صورة الخيار' : 'ربط صورة بالخيار'}
+                                                                >
+                                                                    {valImage ? (
+                                                                        <>
+                                                                            <img src={valImage} alt={valName} className="w-full h-full object-cover" />
+                                                                            <span className="absolute bottom-0 inset-x-0 bg-emerald-600/90 text-white text-[8px] font-bold text-center leading-tight">✓</span>
+                                                                        </>
+                                                                    ) : (
+                                                                        <span className="text-[8px] text-orange-600 font-bold leading-tight text-center px-0.5">صورة</span>
+                                                                    )}
+                                                                </button>
+                                                                <span>{valName}</span>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => removeCustomVariantValue(vIdx, valIdx)}
+                                                                    className="text-orange-600 hover:text-red-600 font-extrabold cursor-pointer"
+                                                                >
+                                                                    ✕
+                                                                </button>
+                                                            </div>
+                                                        );
+                                                    })}
                                                 </div>
                                             </div>
                                         </div>
@@ -979,7 +1404,7 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
                                 <input
                                     ref={mainImageRef}
                                     type="file"
-                                    accept="image/jpeg,image/png,image/webp"
+                                    accept="image/*,.heic,.heif,.jfif"
                                     onChange={handleMainImage}
                                     className="hidden"
                                 />
@@ -1008,17 +1433,40 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
                                     ref={galleryInputRef}
                                     type="file"
                                     multiple
-                                    accept="image/jpeg,image/png,image/webp"
+                                    accept="image/*,.heic,.heif,.jfif"
                                     onChange={handleGalleryChange}
                                     className="hidden"
                                 />
                             </div>
                         </div>
 
+                        {/* Existing Cloned Gallery Images */}
+                        {existingGalleryPaths.length > 0 && (
+                            <div className="space-y-2 pt-2">
+                                <h4 className="text-xs font-semibold text-gray-600">صور المعرض المنسوخة ({existingGalleryPaths.length})</h4>
+                                <div className="grid grid-cols-4 sm:grid-cols-6 gap-3">
+                                    {existingGalleryPaths.map((gpath, idx) => (
+                                        <div key={idx} className="relative group aspect-square rounded-lg border border-gray-200 overflow-hidden bg-gray-50">
+                                            <img src={formatImageUrl(gpath)} alt="Existing Gallery" className="w-full h-full object-cover" />
+                                            <button
+                                                type="button"
+                                                onClick={() => removeExistingGalleryImage(idx)}
+                                                className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1 opacity-90 hover:opacity-100 shadow-md transition-opacity"
+                                            >
+                                                <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" />
+                                                </svg>
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
                         {/* Selected Gallery Previews */}
                         {galleryPreviews.length > 0 && (
                             <div className="space-y-2 pt-2">
-                                <h4 className="text-xs font-semibold text-gray-600">الصور الفرعية المحددة ({galleryPreviews.length})</h4>
+                                <h4 className="text-xs font-semibold text-green-600">الصور الفرعية الجديدة المحددة ({galleryPreviews.length})</h4>
                                 <div className="grid grid-cols-4 sm:grid-cols-6 gap-3">
                                     {galleryPreviews.map((preview, idx) => (
                                         <div key={idx} className="relative group aspect-square rounded-lg border border-gray-200 overflow-hidden bg-gray-50">
@@ -1049,7 +1497,7 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
                         </Link>
                         <button
                             type="submit"
-                            disabled={processing}
+                            disabled={processing || isCompressingImages || uploadingVariantImage}
                             className="flex items-center justify-center gap-2 px-8 py-3 bg-orange-600 text-white rounded-xl text-sm font-semibold hover:bg-orange-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed shadow-sm"
                         >
                             {processing ? (
@@ -1058,8 +1506,10 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
                                         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                                         <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                                     </svg>
-                                    جاري الحفظ...
+                                    جاري الحفظ...{progress?.percentage ? ` (${progress.percentage}%)` : ''}
                                 </>
+                            ) : isCompressingImages ? (
+                                'جاري ضغط الصور...'
                             ) : (
                                 <>
                                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1071,6 +1521,105 @@ export default function ProductCreate({ categories, duplicateFrom, allProducts =
                         </button>
                     </div>
                 </form>
+
+                {/* نافذة اختيار أو رفع صورة للون أو المتغير المخصص */}
+                {selectingImageTarget && (
+                    <div
+                        className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+                        onClick={() => !uploadingVariantImage && setSelectingImageTarget(null)}
+                    >
+                        <div
+                            className="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] overflow-y-auto p-5 shadow-2xl space-y-4"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                                <div>
+                                    <h3 className="font-bold text-gray-900 text-sm">ربط صورة بـ «{selectingImageTarget.label}»</h3>
+                                    <p className="text-xs text-gray-500 mt-0.5">اختر صورة من صور المنتج بدون رفع مكرر، أو ارفع صورة مخصوصة.</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={uploadingVariantImage}
+                                    onClick={() => setSelectingImageTarget(null)}
+                                    className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center font-bold cursor-pointer"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+
+                            {/* صور المنتج المتاحة */}
+                            {(() => {
+                                const availImgs = getAvailableProductImagesForModal();
+                                return availImgs.length > 0 ? (
+                                    <div className="space-y-2">
+                                        <h4 className="text-xs font-bold text-gray-700">اختر من صور المنتج الحالية ({availImgs.length}):</h4>
+                                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                                            {availImgs.map((imgObj, i) => {
+                                                const isActive = selectingImageTarget.currentImage &&
+                                                    normalizeComparableUrl(selectingImageTarget.currentImage) === normalizeComparableUrl(imgObj.value);
+                                                return (
+                                                    <button
+                                                        key={i}
+                                                        type="button"
+                                                        disabled={uploadingVariantImage}
+                                                        onClick={() => applyImageToTarget(imgObj.value)}
+                                                        className={`group relative rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
+                                                            isActive ? 'border-emerald-500 ring-2 ring-emerald-200' : 'border-gray-200 hover:border-orange-400'
+                                                        }`}
+                                                    >
+                                                        <div className="aspect-square bg-gray-50">
+                                                            <img src={imgObj.preview} alt={imgObj.label} className="w-full h-full object-cover" />
+                                                        </div>
+                                                        <div className="text-[10px] font-semibold text-gray-700 bg-white px-1 py-1 text-center truncate border-t border-gray-100">
+                                                            {imgObj.label}
+                                                        </div>
+                                                        {isActive && (
+                                                            <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] flex items-center justify-center font-bold">✓</span>
+                                                        )}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-gray-400 bg-gray-50 rounded-xl p-3 text-center border border-dashed border-gray-200">
+                                        لا توجد صور للمنتج بعد — يمكنك رفع صورة مخصوصة بالأسفل.
+                                    </p>
+                                );
+                            })()}
+
+                            {/* رفع صورة خاصة */}
+                            <div className="pt-3 border-t border-gray-100 space-y-2">
+                                <input
+                                    ref={variantFileInputRef}
+                                    type="file"
+                                    accept="image/*,.heic,.heif,.jfif"
+                                    className="hidden"
+                                    onChange={(e) => handleVariantImageUpload(e.target.files?.[0])}
+                                />
+                                <button
+                                    type="button"
+                                    disabled={uploadingVariantImage}
+                                    onClick={() => variantFileInputRef.current?.click()}
+                                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+                                >
+                                    {uploadingVariantImage ? 'جاري ضغط ورفع الصورة...' : '📤 رفع صورة مخصوصة من الجهاز'}
+                                </button>
+
+                                {selectingImageTarget.currentImage && (
+                                    <button
+                                        type="button"
+                                        disabled={uploadingVariantImage}
+                                        onClick={() => applyImageToTarget(null)}
+                                        className="w-full py-2 px-4 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold transition-colors cursor-pointer"
+                                    >
+                                        إزالة الصورة المربوطة (إبقاء الخيار نصاً فقط)
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
         </MerchantLayout>
     );

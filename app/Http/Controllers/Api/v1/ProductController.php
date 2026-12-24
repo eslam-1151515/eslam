@@ -145,7 +145,7 @@ class ProductController extends Controller
             'sizes'               => 'nullable|array',
             'sizes.*'             => 'string|max:100',
             'colors'              => 'nullable|array',
-            'colors.*'            => 'string|max:100',
+            'colors.*'            => 'nullable',
             'custom_variants'     => 'nullable|array',
             'variants_stock'      => 'nullable|array',
             'price_tiers'         => 'nullable|array',
@@ -219,8 +219,32 @@ class ProductController extends Controller
         }
 
         if ($request->has('colors')) {
-            $colors = array_values(array_unique(array_filter(array_map('trim', (array) $request->input('colors', [])))));
-            $data['colors'] = count($colors) > 0 ? $colors : null;
+            $rawColors = (array) $request->input('colors', []);
+            $hasAnyColorImg = false;
+            $normalizedColors = [];
+            $seenNames = [];
+            foreach ($rawColors as $c) {
+                if (is_string($c) || is_numeric($c)) {
+                    $name = trim((string) $c);
+                    if ($name !== '' && !isset($seenNames[$name])) {
+                        $seenNames[$name] = true;
+                        $normalizedColors[] = ['name' => $name, 'image' => null];
+                    }
+                } elseif (is_array($c) && !empty($c['name'])) {
+                    $name = trim((string) $c['name']);
+                    $img = !empty($c['image']) ? trim((string) $c['image']) : (!empty($c['image_path']) ? trim((string) $c['image_path']) : null);
+                    if ($img) {
+                        $hasAnyColorImg = true;
+                    }
+                    if ($name !== '' && !isset($seenNames[$name])) {
+                        $seenNames[$name] = true;
+                        $normalizedColors[] = ['name' => $name, 'image' => $img];
+                    }
+                }
+            }
+            $data['colors'] = count($normalizedColors) > 0
+                ? ($hasAnyColorImg ? $normalizedColors : array_map(fn($item) => $item['name'], $normalizedColors))
+                : null;
         }
 
         if ($request->has('custom_variants')) {
@@ -303,13 +327,36 @@ class ProductController extends Controller
 
         $normalized = [];
 
+        $extractCleanVals = function (array $vals): array {
+            $clean = [];
+            $seen = [];
+            $hasImg = false;
+            foreach ($vals as $v) {
+                if (is_string($v) || is_numeric($v)) {
+                    $name = trim((string) $v);
+                    if ($name !== '' && !isset($seen[$name])) {
+                        $seen[$name] = true;
+                        $clean[] = ['name' => $name, 'image' => null];
+                    }
+                } elseif (is_array($v) && !empty($v['name'])) {
+                    $name = trim((string) $v['name']);
+                    $img = !empty($v['image']) ? trim((string) $v['image']) : (!empty($v['image_path']) ? trim((string) $v['image_path']) : null);
+                    if ($img) {
+                        $hasImg = true;
+                    }
+                    if ($name !== '' && !isset($seen[$name])) {
+                        $seen[$name] = true;
+                        $clean[] = ['name' => $name, 'image' => $img];
+                    }
+                }
+            }
+            return $hasImg ? $clean : array_map(fn($x) => $x['name'], $clean);
+        };
+
         if (!array_is_list($input)) {
             foreach ($input as $name => $values) {
                 $cleanName = trim((string) $name);
-                $cleanValues = array_values(array_unique(array_filter(array_map(
-                    fn($v) => trim((string) $v),
-                    is_array($values) ? $values : [$values]
-                ), fn($v) => $v !== '')));
+                $cleanValues = $extractCleanVals(is_array($values) ? $values : [$values]);
 
                 if ($cleanName !== '' && count($cleanValues) > 0) {
                     $normalized[] = [
@@ -325,10 +372,7 @@ class ProductController extends Controller
                 }
                 $cleanName = trim((string) ($item['name'] ?? ''));
                 $rawVals = $item['values'] ?? ($item['options'] ?? []);
-                $cleanValues = array_values(array_unique(array_filter(array_map(
-                    fn($v) => trim((string) $v),
-                    is_array($rawVals) ? $rawVals : [$rawVals]
-                ), fn($v) => $v !== '')));
+                $cleanValues = $extractCleanVals(is_array($rawVals) ? $rawVals : [$rawVals]);
 
                 if ($cleanName !== '' && count($cleanValues) > 0) {
                     $normalized[] = [

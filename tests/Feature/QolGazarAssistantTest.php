@@ -685,7 +685,9 @@ class QolGazarAssistantTest extends TestCase
         $res = $this->getJson($this->merchantUrl($this->tenantA, "/public-api/products/{$product->id}"))
             ->assertOk();
 
-        $this->assertSame(['أحمر', 'أسود'], $res->json('data.colors'));
+        $this->assertSame(['أحمر', 'أسود'], array_column($res->json('data.colors'), 'name'));
+        $this->assertStringContainsString('red.png', (string) $res->json('data.colors.0.image'));
+        $this->assertStringContainsString('black.png', (string) $res->json('data.colors.1.image'));
         $this->assertNotNull($res->json('data.image_url'));
         $this->assertStringContainsString('red.png', (string) $res->json('data.image_url'));
         $this->assertCount(1, $res->json('data.images'));

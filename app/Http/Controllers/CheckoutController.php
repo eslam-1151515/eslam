@@ -185,19 +185,34 @@ class CheckoutController extends Controller
                     }
                 }
 
+                $selectedColorImg = !empty($item['selectedColorImage']) ? trim((string) $item['selectedColorImage']) : null;
+                $selectedVariantImg = !empty($item['selectedVariantImage']) ? trim((string) $item['selectedVariantImage']) : null;
+                $firstPieceImg = null;
+                if (is_array($pieces) && !empty($pieces[0])) {
+                    $firstPieceImg = $pieces[0]['color_image'] ?? null;
+                    if (!$firstPieceImg && !empty($pieces[0]['variant_images']) && is_array($pieces[0]['variant_images'])) {
+                        $firstPieceImg = reset($pieces[0]['variant_images']) ?: null;
+                    }
+                }
+                $chosenImg = $selectedColorImg ?: ($selectedVariantImg ?: $firstPieceImg);
+                $productImg = $product?->main_image_path
+                    ? asset('storage/' . $product->main_image_path)
+                    : ($product?->image_url ?? null);
+
                 $orderItems[] = [
-                    'id'               => $item['id'],
-                    'name'             => $item['name'],
-                    'price'            => (float) $item['price'],
-                    'quantity'         => (int) $item['qty'],
-                    'total'            => $itemTotal,
-                    'image'            => $product?->main_image_path
-                                            ? asset('storage/' . $product->main_image_path)
-                                            : ($product?->image_url ?? null),
-                    'selectedSize'     => $item['selectedSize']  ?? null,
-                    'selectedColor'    => $item['selectedColor'] ?? null,
-                    'options'          => $options,
-                    'piecesSelections' => $pieces,
+                    'id'                   => $item['id'],
+                    'name'                 => $item['name'],
+                    'price'                => (float) $item['price'],
+                    'quantity'             => (int) $item['qty'],
+                    'total'                => $itemTotal,
+                    'image'                => $chosenImg ?: $productImg,
+                    'image_url'            => $chosenImg ?: $productImg,
+                    'selectedSize'         => $item['selectedSize']  ?? null,
+                    'selectedColor'        => $item['selectedColor'] ?? null,
+                    'selectedColorImage'   => $selectedColorImg,
+                    'selectedVariantImage' => $chosenImg,
+                    'options'              => $options,
+                    'piecesSelections'     => $pieces,
                 ];
             }
 

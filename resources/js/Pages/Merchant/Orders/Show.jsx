@@ -576,36 +576,27 @@ ${totalsBlock}${shippingBlock}`;
                             <div className="divide-y divide-gray-100">
                                 {order.items.map((item, idx) => (
                                     <div key={idx} className="py-4 flex gap-4 first:pt-0 last:pb-0">
-                                        {item.id ? (
-                                            <a
-                                                href={`/shop/product.html?id=${item.id}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 flex-shrink-0 hover:opacity-80 transition-opacity"
+                                        {item.image_url ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setPreviewMedia({ type: 'image', url: item.image_url, caption: `${item.name}${item.selectedColor ? ` — ${item.selectedColor}` : ''}` })}
+                                                className="relative group w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 flex-shrink-0 hover:ring-2 hover:ring-indigo-400 transition-all cursor-zoom-in"
+                                                title="اضغط لتكبير الصورة"
                                             >
-                                                {item.image_url ? (
-                                                    <img
-                                                        src={item.image_url}
-                                                        alt={item.name}
-                                                        className="w-full h-full object-cover"
-                                                        onError={(e) => {
-                                                            e.currentTarget.onerror = null;
-                                                            e.currentTarget.src = 'https://dummyimage.com/150x150/f3f4f6/9ca3af&text=صورة+المنتج';
-                                                        }}
-                                                    />
-                                                ) : (
-                                                    <div className="w-full h-full flex items-center justify-center text-xs text-gray-400 font-bold bg-gray-100">صورة</div>
-                                                )}
-                                            </a>
+                                                <img
+                                                    src={item.image_url}
+                                                    alt={item.name}
+                                                    className="w-full h-full object-cover"
+                                                    onError={(e) => {
+                                                        e.currentTarget.onerror = null;
+                                                        e.currentTarget.src = 'https://dummyimage.com/150x150/f3f4f6/9ca3af&text=صورة+المنتج';
+                                                    }}
+                                                />
+                                                <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-xs transition-opacity">🔍</span>
+                                            </button>
                                         ) : (
                                             <div className="w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 flex-shrink-0 flex items-center justify-center text-xs text-gray-400 font-bold">
-                                                {item.image_url ? (
-                                                    <img
-                                                        src={item.image_url}
-                                                        alt={item.name}
-                                                        className="w-full h-full object-cover"
-                                                    />
-                                                ) : 'منتج'}
+                                                صورة
                                             </div>
                                         )}
 
@@ -640,6 +631,44 @@ ${totalsBlock}${shippingBlock}`;
                                                 ) : null)}
                                                 <span className="text-xs text-gray-500 font-medium">الكمية: {item.quantity}</span>
                                             </div>
+
+                                            {/* عرض صور القطع المختارة (للألوان والمتغيرات المخصصة) */}
+                                            {Array.isArray(item.piecesSelections) && item.piecesSelections.some(pSel => pSel && (pSel.color_image || (pSel.variant_images && Object.values(pSel.variant_images).some(Boolean)))) && (
+                                                <div className="flex flex-wrap gap-2 mt-2.5 pt-2 border-t border-gray-100">
+                                                    {item.piecesSelections.map((pSel, pIdx) => {
+                                                        if (!pSel) return null;
+                                                        const vImgList = pSel.variant_images && typeof pSel.variant_images === 'object'
+                                                            ? Object.entries(pSel.variant_images).filter(([, u]) => !!u)
+                                                            : [];
+                                                        const thumbUrl = pSel.color_image || (vImgList[0] ? vImgList[0][1] : null);
+                                                        const pieceLabel = [
+                                                            item.piecesSelections.length > 1 ? `قطعة ${pIdx + 1}` : null,
+                                                            pSel.color ? `لون: ${pSel.color}` : null,
+                                                            pSel.size ? `مقاس: ${pSel.size}` : null,
+                                                            ...(pSel.options && typeof pSel.options === 'object'
+                                                                ? Object.entries(pSel.options).filter(([, ov]) => !!ov).map(([ok, ov]) => `${ok}: ${ov}`)
+                                                                : []),
+                                                        ].filter(Boolean).join(' • ');
+
+                                                        if (!thumbUrl && !pieceLabel) return null;
+                                                        return (
+                                                            <div key={pIdx} className="inline-flex items-center gap-2 bg-indigo-50/70 border border-indigo-100 rounded-lg p-1.5 pr-2 text-[11px] font-semibold text-gray-800">
+                                                                {thumbUrl && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setPreviewMedia({ type: 'image', url: thumbUrl, caption: `${item.name} — ${pieceLabel}` })}
+                                                                        className="w-9 h-9 rounded-md overflow-hidden border border-indigo-200 bg-white shrink-0 cursor-zoom-in hover:opacity-90"
+                                                                        title="تكبير صورة القطعة"
+                                                                    >
+                                                                        <img src={thumbUrl} alt={pieceLabel} className="w-full h-full object-cover" />
+                                                                    </button>
+                                                                )}
+                                                                <span className="leading-snug">{pieceLabel}</span>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
                                         </div>
 
                                         <div className="text-left flex-shrink-0">

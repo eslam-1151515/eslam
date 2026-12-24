@@ -1857,12 +1857,31 @@
                     selectorGrid.className = 'variant-selector-grid';
 
                     window.productColors.forEach((color, idx) => {
+                        const cName = (typeof color === 'object' && color !== null) ? String(color.name || '').trim() : String(color || '').trim();
+                        const cImg = (typeof color === 'object' && color !== null && color.image) ? String(color.image).trim() : '';
+                        if (!cName) return;
                         const label = document.createElement('label');
                         label.className = 'variant-option-card';
+                        const escName = cName.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const escImg = cImg.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
                         label.innerHTML = `
-                            <input type="radio" name="item_${i}_color" value="${color}" required>
-                            <span class="option-label">${color}</span>
+                            <input type="radio" name="item_${i}_color" value="${escName}" data-image="${escImg}" required>
+                            <span class="option-label" style="display:inline-flex;align-items:center;gap:6px;justify-content:center;">
+                                ${escImg ? `<img src="${escImg}" alt="${escName}" style="width:28px;height:28px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;" onerror="this.style.display='none';">` : ''}
+                                <span>${escName}</span>
+                            </span>
                         `;
+                        const rInput = label.querySelector('input');
+                        if (rInput && escImg) {
+                            rInput.addEventListener('change', () => {
+                                const slides = document.querySelectorAll('#slider-track .slide-item img');
+                                slides.forEach((imgEl, sIdx) => {
+                                    const a = (imgEl.getAttribute('src') || '').replace(/^https?:\/\/[^/]+/i, '').split('?')[0];
+                                    const b = cImg.replace(/^https?:\/\/[^/]+/i, '').split('?')[0];
+                                    if (a && b && a === b && typeof goToSlide === 'function') goToSlide(sIdx);
+                                });
+                            });
+                        }
                         selectorGrid.appendChild(label);
                     });
                     colorGroup.appendChild(selectorGrid);
@@ -2104,6 +2123,12 @@
 
                 if (colorRadio) {
                     itemPayload.selectedColor = colorRadio.value;
+                    const cImg = colorRadio.getAttribute('data-image');
+                    if (cImg) {
+                        itemPayload.selectedColorImage = cImg;
+                        itemPayload.selectedVariantImage = cImg;
+                        itemPayload.image = cImg;
+                    }
                 }
                 if (sizeRadio) {
                     itemPayload.selectedSize = sizeRadio.value;

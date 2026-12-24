@@ -1144,12 +1144,17 @@ async function placeOrder(e) {
 
     // Build items array matching backend validation
     const items = cartItems.map(item => ({
-        id:            item.id,
-        name:          item.name,
-        price:         item.price,
-        qty:           item.qty || 1,
-        selectedSize:  item.selectedSize  || null,
-        selectedColor: item.selectedColor || null,
+        id:                   item.id,
+        name:                 item.name,
+        price:                item.price,
+        qty:                  item.qty || 1,
+        image:                item.image || null,
+        selectedSize:         item.selectedSize  || null,
+        selectedColor:        item.selectedColor || null,
+        selectedColorImage:   item.selectedColorImage || null,
+        selectedVariantImage: item.selectedVariantImage || null,
+        options:              item.options || null,
+        piecesSelections:     item.piecesSelections || null,
     }));
 
     // Save address if checked

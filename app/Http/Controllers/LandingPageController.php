@@ -90,6 +90,9 @@ class LandingPageController extends Controller
                         ? $product->getPriceInCurrency($activeCurrency, $tenant, 'price_before')
                         : $currencyService->roundAmount($productPrice * 1.5, $activeCurrency);
 
+                    $normalizedColors = \App\Models\Product::normalizeColorsForOutput($product->colors);
+                    $colorImgs = array_values(array_filter(array_column($normalizedColors, 'image')));
+
                     $section['product_data'] = [
                         'id' => $product->id,
                         'name' => $product->name,
@@ -98,10 +101,10 @@ class LandingPageController extends Controller
                         'base_price' => $product->price,
                         'original_price' => $productOriginalPrice,
                         'currency_prices' => $product->currency_prices ?? [],
-                        'image_url' => $product->image_url,
-                        'images' => array_merge(array_filter([$product->image_url]), $secondaryImages),
+                        'image_url' => $product->image_display_url ?: $product->image_url,
+                        'images' => array_values(array_unique(array_merge(array_filter([$product->image_display_url ?: $product->image_url]), $secondaryImages, $colorImgs))),
                         'sizes' => $product->sizes ?? [],
-                        'colors' => $product->colors ?? [],
+                        'colors' => $normalizedColors,
                         'price_tiers' => $product->price_tiers ?? [],
                         'shipping_type' => $product->shipping_type ?? 'free',
                     ];

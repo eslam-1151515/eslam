@@ -205,6 +205,7 @@ Route::prefix('admin')->group(function () {
             Route::get('/products/bulk/template', [App\Http\Controllers\Merchant\BulkUploadController::class, 'downloadTemplate'])->name('merchant.products.bulk.template');
             Route::post('/products/bulk', [App\Http\Controllers\Merchant\BulkUploadController::class, 'import'])->name('merchant.products.bulk.import');
 
+            Route::post('/products/upload-color-image', [App\Http\Controllers\Merchant\ProductController::class, 'uploadColorImage'])->name('merchant.products.upload-color-image');
             Route::resource('products', App\Http\Controllers\Merchant\ProductController::class)
                 ->names('merchant.products')
                 ->except(['show']);
@@ -573,13 +574,7 @@ Route::prefix('admin')->group(function () {
             if (!config('tenant.id') && !app()->bound(\App\Models\Tenant::class)) {
                 return response()->json(['data' => []])->header('Access-Control-Allow-Origin', '*');
             }
-            $formatImg = function($path) {
-                if (!$path) return null;
-                if (str_starts_with($path, 'http://') || str_starts_with($path, 'https://') || str_starts_with($path, '/')) {
-                    return url($path);
-                }
-                return asset('storage/' . ltrim($path, '/'));
-            };
+            $formatImg = fn($path) => \App\Models\Product::resolveImageUrl($path);
 
             $q = Product::query()->with(['category', 'images']);
             if ($catId = request('category_id')) {
@@ -602,7 +597,7 @@ Route::prefix('admin')->group(function () {
                     $priceIsFrom = min($vPrices) !== max($vPrices);
                 }
                 $priceBefore = (float) ($p->price_before ?? 0);
-                $img = $p->image_url ?: $p->main_image_path;
+                $img = $p->main_image_path ?: $p->image_url;
                 if (!$img && $p->relationLoaded('images') && $p->images->isNotEmpty()) {
                     $img = $p->images->first()?->image_path;
                 }
@@ -610,6 +605,12 @@ Route::prefix('admin')->group(function () {
                     $colorImgs = \App\Models\Product::extractColorImagePaths($p->colors);
                     if (!empty($colorImgs)) {
                         $img = $colorImgs[0];
+                    }
+                }
+                if (!$img) {
+                    $cvImgs = \App\Models\Product::extractCustomVariantImagePaths($p->custom_variants);
+                    if (!empty($cvImgs)) {
+                        $img = $cvImgs[0];
                     }
                 }
                 return [
@@ -625,8 +626,8 @@ Route::prefix('admin')->group(function () {
                     'category' => $catName,
                     'image_url' => $formatImg($img),
                     'sizes' => is_string($p->sizes) ? (json_decode($p->sizes, true) ?: []) : ($p->sizes ?: []),
-                    'colors' => \App\Models\Product::extractColorNames($p->colors),
-                    'custom_variants' => is_string($p->custom_variants) ? (json_decode($p->custom_variants, true) ?: []) : ($p->custom_variants ?: []),
+                    'colors' => \App\Models\Product::normalizeColorsForOutput($p->colors),
+                    'custom_variants' => \App\Models\Product::normalizeCustomVariantsForOutput($p->custom_variants),
                     'shipping_type' => $p->shipping_type ?? 'free',
                     'price_tiers' => is_string($p->price_tiers) ? (json_decode($p->price_tiers, true) ?: []) : ($p->price_tiers ?: []),
                     'variants_stock' => is_string($p->variants_stock) ? (json_decode($p->variants_stock, true) ?: []) : ($p->variants_stock ?: []),
@@ -658,27 +659,33 @@ Route::prefix('admin')->group(function () {
         });
 
         Route::get('/public-api/products/{id}', function ($id) {
-            $formatImg = function($path) {
-                if (!$path) return null;
-                if (str_starts_with($path, 'http://') || str_starts_with($path, 'https://') || str_starts_with($path, '/')) {
-                    return url($path);
-                }
-                return asset('storage/' . ltrim($path, '/'));
-            };
+            $formatImg = fn($path) => \App\Models\Product::resolveImageUrl($path);
 
             $p = Product::with(['category', 'images', 'upsells', 'crossSells'])->findOrFail($id);
             $cat = $p->category;
             $catName = $cat ? ($cat->name_ar ?: ($cat->name ?: $cat->name_en)) : null;
-            $dbImages = $p->images ? $p->images->map(fn($img) => $formatImg($img->image_path))->filter()->values()->all() : [];
+
+            $galleryItems = $p->images ? $p->images->map(function ($img) use ($formatImg) {
+                $u = $formatImg($img->image_path);
+                return $u ? ['url' => $u, 'variant_label' => $img->variant_label ?: null] : null;
+            })->filter()->values()->all() : [];
+            $dbImages = array_values(array_column($galleryItems, 'url'));
+
             $colorImagePaths = \App\Models\Product::extractColorImagePaths($p->colors);
             $colorImages = array_values(array_filter(array_map($formatImg, $colorImagePaths)));
-            $allImages = array_values(array_unique(array_merge($dbImages, $colorImages)));
-            
+            $cvImagePaths = \App\Models\Product::extractCustomVariantImagePaths($p->custom_variants);
+            $cvImages = array_values(array_filter(array_map($formatImg, $cvImagePaths)));
+            $allImages = array_values(array_unique(array_merge($dbImages, $colorImages, $cvImages)));
+
             $mapProduct = function($prod) use ($formatImg) {
-                $img = $prod->image_url ?: $prod->main_image_path;
+                $img = $prod->main_image_path ?: $prod->image_url;
                 if (!$img) {
                     $cImgs = \App\Models\Product::extractColorImagePaths($prod->colors);
                     $img = $cImgs[0] ?? null;
+                }
+                if (!$img) {
+                    $cvImgs = \App\Models\Product::extractCustomVariantImagePaths($prod->custom_variants);
+                    $img = $cvImgs[0] ?? null;
                 }
                 $pAfter = (float) ($prod->price_after ?? $prod->price);
                 $pBefore = (float) ($prod->price_before ?? 0);
@@ -691,13 +698,13 @@ Route::prefix('admin')->group(function () {
                     'stock'           => $prod->stock,
                     'image_url'       => $formatImg($img),
                     'sizes'           => is_string($prod->sizes) ? (json_decode($prod->sizes, true) ?: []) : ($prod->sizes ?: []),
-                    'colors'          => \App\Models\Product::extractColorNames($prod->colors),
-                    'custom_variants' => is_string($prod->custom_variants) ? (json_decode($prod->custom_variants, true) ?: []) : ($prod->custom_variants ?: []),
+                    'colors'          => \App\Models\Product::normalizeColorsForOutput($prod->colors),
+                    'custom_variants' => \App\Models\Product::normalizeCustomVariantsForOutput($prod->custom_variants),
                     'price_tiers'     => is_string($prod->price_tiers) ? (json_decode($prod->price_tiers, true) ?: []) : ($prod->price_tiers ?: []),
                 ];
             };
 
-            $mainImgRaw = $p->image_url ?: $p->main_image_path;
+            $mainImgRaw = $p->main_image_path ?: $p->image_url;
             $mainImgUrl = $formatImg($mainImgRaw) ?: ($allImages[0] ?? null);
             $images = array_values(array_filter($allImages, fn($u) => $u !== $mainImgUrl));
             $priceAfter = (float) ($p->price_after ?? $p->price);
@@ -708,29 +715,52 @@ Route::prefix('admin')->group(function () {
                 $priceAfter = min($vPricesSingle);
                 $priceIsFrom = min($vPricesSingle) !== max($vPricesSingle);
             }
-            $colorImageMap = [];
+
+            // خريطة الصور من variant_label في صور المعرض كبديل احتياطي
+            $labelImageMap = [];
             foreach ($p->images ?? [] as $imgRow) {
                 $lbl = trim((string) ($imgRow->variant_label ?? ''));
-                if ($lbl !== '' && !isset($colorImageMap[$lbl])) {
+                if ($lbl !== '' && !isset($labelImageMap[$lbl])) {
                     $u = $formatImg($imgRow->image_path);
                     if ($u) {
-                        $colorImageMap[$lbl] = $u;
+                        $labelImageMap[$lbl] = $u;
                     }
                 }
             }
-            if (is_array($p->colors)) {
-                foreach ($p->colors as $cItem) {
-                    if (is_array($cItem) && !empty($cItem['name']) && (!empty($cItem['image']) || !empty($cItem['image_path']))) {
-                        $cLbl = trim((string) $cItem['name']);
-                        if ($cLbl !== '' && !isset($colorImageMap[$cLbl])) {
-                            $u = $formatImg((string) ($cItem['image'] ?? $cItem['image_path']));
-                            if ($u) {
-                                $colorImageMap[$cLbl] = $u;
-                            }
+
+            $colorImageMap = $labelImageMap;
+            $normalizedColors = \App\Models\Product::normalizeColorsForOutput($p->colors);
+            foreach ($normalizedColors as &$cEntry) {
+                $cName = $cEntry['name'];
+                if (empty($cEntry['image']) && isset($labelImageMap[$cName])) {
+                    $cEntry['image'] = $labelImageMap[$cName];
+                }
+                if (!empty($cEntry['image'])) {
+                    $colorImageMap[$cName] = $cEntry['image'];
+                }
+            }
+            unset($cEntry);
+
+            $variantImageMap = [];
+            $normalizedCustomVariants = \App\Models\Product::normalizeCustomVariantsForOutput($p->custom_variants);
+            foreach ($normalizedCustomVariants as &$cvEntry) {
+                $cvName = $cvEntry['name'];
+                foreach ($cvEntry['values'] as &$vEntry) {
+                    $valName = $vEntry['name'];
+                    if (empty($vEntry['image']) && isset($labelImageMap[$valName])) {
+                        $vEntry['image'] = $labelImageMap[$valName];
+                    }
+                    if (!empty($vEntry['image'])) {
+                        $variantImageMap[$cvName . '::' . $valName] = $vEntry['image'];
+                        if (!isset($colorImageMap[$valName])) {
+                            $colorImageMap[$valName] = $vEntry['image'];
                         }
                     }
                 }
+                unset($vEntry);
             }
+            unset($cvEntry);
+
             $priceBefore = (float) ($p->price_before ?? 0);
 
             $data = [
@@ -741,13 +771,15 @@ Route::prefix('admin')->group(function () {
                 'price_after' => $priceAfter,
                 'price_is_from' => $priceIsFrom,
                 'color_images' => (object) $colorImageMap,
+                'variant_images' => (object) $variantImageMap,
+                'gallery_items' => $galleryItems,
                 'stock' => $p->stock,
                 'category_id' => $p->category_id,
                 'category' => $catName,
                 'image_url' => $mainImgUrl,
                 'sizes' => is_string($p->sizes) ? (json_decode($p->sizes, true) ?: []) : ($p->sizes ?: []),
-                'colors' => \App\Models\Product::extractColorNames($p->colors),
-                'custom_variants' => is_string($p->custom_variants) ? (json_decode($p->custom_variants, true) ?: []) : ($p->custom_variants ?: []),
+                'colors' => $normalizedColors,
+                'custom_variants' => $normalizedCustomVariants,
                 'images' => $images,
                 'shipping_type' => $p->shipping_type ?? 'free',
                 'price_tiers' => is_string($p->price_tiers) ? (json_decode($p->price_tiers, true) ?: []) : ($p->price_tiers ?: []),

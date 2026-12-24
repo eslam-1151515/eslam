@@ -309,18 +309,58 @@ class OrderController extends Controller
 
         $items = collect($order->items)->map(function ($item) {
             $product = Product::find($item['id'] ?? null);
-            $rawPath = null;
 
-            if ($product) {
-                $rawPath = $product->main_image_path ?: $product->image_url;
+            $rawPath = !empty($item['selectedColorImage']) ? $item['selectedColorImage'] : null;
+            if (!$rawPath && !empty($item['selectedVariantImage'])) {
+                $rawPath = $item['selectedVariantImage'];
             }
-
+            if (!$rawPath && !empty($item['piecesSelections']) && is_array($item['piecesSelections'])) {
+                foreach ($item['piecesSelections'] as $pSel) {
+                    if (!is_array($pSel)) continue;
+                    if (!empty($pSel['color_image'])) {
+                        $rawPath = $pSel['color_image'];
+                        break;
+                    }
+                    if (!empty($pSel['variant_images']) && is_array($pSel['variant_images'])) {
+                        $firstVImg = reset($pSel['variant_images']);
+                        if ($firstVImg) {
+                            $rawPath = $firstVImg;
+                            break;
+                        }
+                    }
+                }
+            }
             if (!$rawPath && !empty($item['image'])) {
                 $rawPath = $item['image'];
             }
-
             if (!$rawPath && !empty($item['image_url'])) {
                 $rawPath = $item['image_url'];
+            }
+            if (!$rawPath && $product) {
+                $rawPath = $product->main_image_path ?: $product->image_url;
+            }
+
+            if (!empty($item['selectedColorImage'])) {
+                $item['selectedColorImage'] = Product::resolveImageUrl($item['selectedColorImage']);
+            }
+            if (!empty($item['selectedVariantImage'])) {
+                $item['selectedVariantImage'] = Product::resolveImageUrl($item['selectedVariantImage']);
+            }
+            if (!empty($item['piecesSelections']) && is_array($item['piecesSelections'])) {
+                $item['piecesSelections'] = array_map(function ($pSel) {
+                    if (!is_array($pSel)) return $pSel;
+                    if (!empty($pSel['color_image'])) {
+                        $pSel['color_image'] = Product::resolveImageUrl($pSel['color_image']);
+                    }
+                    if (!empty($pSel['variant_images']) && is_array($pSel['variant_images'])) {
+                        $resolvedV = [];
+                        foreach ($pSel['variant_images'] as $k => $vUrl) {
+                            $resolvedV[$k] = $vUrl ? Product::resolveImageUrl($vUrl) : null;
+                        }
+                        $pSel['variant_images'] = $resolvedV;
+                    }
+                    return $pSel;
+                }, $item['piecesSelections']);
             }
 
             $item['image_url'] = Product::resolveImageUrl($rawPath) ?: 'https://dummyimage.com/150x150/f3f4f6/9ca3af&text=صورة+المنتج';
@@ -342,7 +382,7 @@ class OrderController extends Controller
                     'name'             => $p->name,
                     'price'            => (float) ($p->price_after ?? $p->price ?? 0),
                     'image_url'        => Product::resolveImageUrl($p->main_image_path) ?: 'https://dummyimage.com/150x150/f3f4f6/9ca3af&text=منتج',
-                    'colors'           => is_array($p->colors) ? $p->colors : (json_decode($p->colors ?? '[]', true) ?: []),
+                    'colors'           => Product::extractColorNames($p->colors),
                     'sizes'            => is_array($p->sizes) ? $p->sizes : (json_decode($p->sizes ?? '[]', true) ?: []),
                     'custom_variants'  => $customVariants,
                     'options'          => [],

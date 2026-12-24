@@ -45,15 +45,7 @@ class ImportExportService
                 $sizes = implode(',', $sizes);
             }
 
-            $colors = $product->colors;
-            if (is_string($colors)) {
-                $decoded = json_decode($colors, true);
-                if (is_array($decoded)) {
-                    $colors = implode(',', $decoded);
-                }
-            } elseif (is_array($colors)) {
-                $colors = implode(',', $colors);
-            }
+            $colors = implode(',', Product::extractColorNames($product->colors));
 
             $rows[] = [
                 $product->id,

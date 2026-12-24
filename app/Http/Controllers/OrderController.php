@@ -31,12 +31,16 @@ class OrderController extends Controller
             'customer_address' => 'required|string|max:1000',
             'governorate_id'   => 'required|exists:shipping_governorates,id',
             'items'            => 'required|array|min:1',
-            'items.*.id'       => 'required|exists:products,id',
-            'items.*.quantity' => 'required|integer|min:1',
-            'items.*.selectedSize'  => 'nullable|string',
-            'items.*.selectedColor' => 'nullable|string',
-            'items.*.options'       => 'nullable',
-            'notes'            => 'nullable|string|max:1000'
+            'items.*.id'                   => 'required|exists:products,id',
+            'items.*.quantity'             => 'required|integer|min:1',
+            'items.*.image'                => 'nullable|string',
+            'items.*.selectedSize'         => 'nullable|string',
+            'items.*.selectedColor'        => 'nullable|string',
+            'items.*.selectedColorImage'   => 'nullable|string',
+            'items.*.selectedVariantImage' => 'nullable|string',
+            'items.*.options'              => 'nullable',
+            'items.*.piecesSelections'     => 'nullable|array',
+            'notes'                        => 'nullable|string|max:1000'
         ]);
 
         $governorate = ShippingGovernorate::findOrFail($validated['governorate_id']);
@@ -62,16 +66,33 @@ class OrderController extends Controller
             $itemTotal = $price * $item['quantity'];
             $subtotal += $itemTotal;
 
+            $pieces = is_array($item['piecesSelections'] ?? null) ? $item['piecesSelections'] : null;
+            $selectedColorImg = !empty($item['selectedColorImage']) ? trim((string) $item['selectedColorImage']) : null;
+            $selectedVariantImg = !empty($item['selectedVariantImage']) ? trim((string) $item['selectedVariantImage']) : null;
+            $firstPieceImg = null;
+            if ($pieces && !empty($pieces[0])) {
+                $firstPieceImg = $pieces[0]['color_image'] ?? null;
+                if (!$firstPieceImg && !empty($pieces[0]['variant_images']) && is_array($pieces[0]['variant_images'])) {
+                    $firstPieceImg = reset($pieces[0]['variant_images']) ?: null;
+                }
+            }
+            $chosenImg = $selectedColorImg ?: ($selectedVariantImg ?: $firstPieceImg);
+            $productImg = $product->main_image_path ? asset('storage/' . $product->main_image_path) : $product->image_url;
+
             $orderItems[] = [
-                'id'            => $product->id,
-                'name'          => $product->name,
-                'price'         => $price,
-                'quantity'      => $item['quantity'],
-                'total'         => $itemTotal,
-                'image'         => $product->main_image_path ? asset('storage/' . $product->main_image_path) : $product->image_url,
-                'selectedSize'  => $item['selectedSize'] ?? null,
-                'selectedColor' => $item['selectedColor'] ?? null,
-                'options'       => $item['options'] ?? null,
+                'id'                   => $product->id,
+                'name'                 => $product->name,
+                'price'                => $price,
+                'quantity'             => $item['quantity'],
+                'total'                => $itemTotal,
+                'image'                => $chosenImg ?: $productImg,
+                'image_url'            => $chosenImg ?: $productImg,
+                'selectedSize'         => $item['selectedSize'] ?? null,
+                'selectedColor'        => $item['selectedColor'] ?? null,
+                'selectedColorImage'   => $selectedColorImg,
+                'selectedVariantImage' => $chosenImg,
+                'options'              => $item['options'] ?? null,
+                'piecesSelections'     => $pieces,
             ];
         }
 
@@ -207,14 +228,18 @@ class OrderController extends Controller
                 'payment_method'   => 'nullable|string|in:cod,visa,kashier,paymob,fawry',
                 'coupon_code'      => 'nullable|string',
                 'items'            => 'required|array|min:1',
-                'items.*.id'       => 'required|integer',
-                'items.*.name'     => 'required|string',
-                'items.*.price'    => 'required|numeric',
-                'items.*.qty'      => 'required|integer|min:1',
-                'items.*.selectedSize'  => 'nullable|string',
-                'items.*.selectedColor' => 'nullable|string',
-                'items.*.options'       => 'nullable',
-                'notes'            => 'nullable|string|max:1000'
+                'items.*.id'                   => 'required|integer',
+                'items.*.name'                 => 'required|string',
+                'items.*.price'                => 'required|numeric',
+                'items.*.qty'                  => 'required|integer|min:1',
+                'items.*.image'                => 'nullable|string',
+                'items.*.selectedSize'         => 'nullable|string',
+                'items.*.selectedColor'        => 'nullable|string',
+                'items.*.selectedColorImage'   => 'nullable|string',
+                'items.*.selectedVariantImage' => 'nullable|string',
+                'items.*.options'              => 'nullable',
+                'items.*.piecesSelections'     => 'nullable|array',
+                'notes'                        => 'nullable|string|max:1000'
             ]);
 
             $governorate = ShippingGovernorate::findOrFail($validated['governorate_id']);
@@ -239,15 +264,35 @@ class OrderController extends Controller
                 $itemTotal = $item['price'] * $item['qty'];
                 $subtotal += $itemTotal;
 
+                $pieces = is_array($item['piecesSelections'] ?? null) ? $item['piecesSelections'] : null;
+                $selectedColorImg = !empty($item['selectedColorImage']) ? trim((string) $item['selectedColorImage']) : null;
+                $selectedVariantImg = !empty($item['selectedVariantImage']) ? trim((string) $item['selectedVariantImage']) : null;
+                $firstPieceImg = null;
+                if ($pieces && !empty($pieces[0])) {
+                    $firstPieceImg = $pieces[0]['color_image'] ?? null;
+                    if (!$firstPieceImg && !empty($pieces[0]['variant_images']) && is_array($pieces[0]['variant_images'])) {
+                        $firstPieceImg = reset($pieces[0]['variant_images']) ?: null;
+                    }
+                }
+                $chosenImg = $selectedColorImg ?: ($selectedVariantImg ?: $firstPieceImg);
+                $productImg = $product
+                    ? ($product->main_image_path ? asset('storage/' . $product->main_image_path) : $product->image_url)
+                    : ($item['image'] ?? null);
+
                 $orderItems[] = [
-                    'id'            => $item['id'],
-                    'name'          => $item['name'],
-                    'price'         => $item['price'],
-                    'quantity'      => $item['qty'],
-                    'total'         => $itemTotal,
-                    'selectedSize'  => $item['selectedSize'] ?? null,
-                    'selectedColor' => $item['selectedColor'] ?? null,
-                    'options'       => $item['options'] ?? null,
+                    'id'                   => $item['id'],
+                    'name'                 => $item['name'],
+                    'price'                => $item['price'],
+                    'quantity'             => $item['qty'],
+                    'total'                => $itemTotal,
+                    'image'                => $chosenImg ?: $productImg,
+                    'image_url'            => $chosenImg ?: $productImg,
+                    'selectedSize'         => $item['selectedSize'] ?? null,
+                    'selectedColor'        => $item['selectedColor'] ?? null,
+                    'selectedColorImage'   => $selectedColorImg,
+                    'selectedVariantImage' => $chosenImg,
+                    'options'              => $item['options'] ?? null,
+                    'piecesSelections'     => $pieces,
                 ];
             }
 
@@ -614,16 +659,21 @@ class OrderController extends Controller
         try {
             $items = collect($order->items)->map(function ($item) {
                 $product = Product::find($item['id'] ?? null);
-                $rawPath = null;
                 if ($product) {
                     $item['product_url'] = url('/shop/product.html?id=' . $product->id);
-                    $rawPath = $product->main_image_path ?: $product->image_url;
+                }
+                $rawPath = $item['selectedColorImage'] ?? null;
+                if (!$rawPath && !empty($item['selectedVariantImage'])) {
+                    $rawPath = $item['selectedVariantImage'];
                 }
                 if (!$rawPath && !empty($item['image'])) {
                     $rawPath = $item['image'];
                 }
                 if (!$rawPath && !empty($item['image_url'])) {
                     $rawPath = $item['image_url'];
+                }
+                if (!$rawPath && $product) {
+                    $rawPath = $product->main_image_path ?: $product->image_url;
                 }
                 $item['image_url'] = Product::resolveImageUrl($rawPath) ?: 'https://dummyimage.com/150x150/f3f4f6/9ca3af&text=صورة+المنتج';
                 return $item;
