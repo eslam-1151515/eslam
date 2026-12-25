@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 class ImageCompressionService
@@ -69,16 +70,39 @@ class ImageCompressionService
                         imagedestroy($srcImage);
                         imagedestroy($dstImage);
 
-                        Storage::disk($disk)->put($relativePath, $imageData);
+                        $stored = Storage::disk($disk)->put($relativePath, $imageData);
+                        if (!$stored || !Storage::disk($disk)->exists($relativePath)) {
+                            Log::error('[ImageCompressionService] Failed to write compressed image to disk.', [
+                                'disk' => $disk,
+                                'path' => $relativePath,
+                            ]);
+                            throw new \RuntimeException("فشل حفظ الصورة في مسار التخزين: {$relativePath}");
+                        }
+
                         return $relativePath;
                     }
                 }
+            } catch (\RuntimeException $e) {
+                throw $e;
             } catch (\Throwable $e) {
-                // Fallback to normal store on any error
+                Log::warning('[ImageCompressionService] GD compression failed, falling back to raw store.', [
+                    'folder' => $folder,
+                    'error' => $e->getMessage(),
+                ]);
+                // Fallback to normal store on compression error
             }
         }
 
         // Standard Laravel file store fallback
-        return $file->store($folder, $disk);
+        $storedPath = $file->store($folder, $disk);
+        if (!$storedPath) {
+            Log::error('[ImageCompressionService] Failed to store raw uploaded image.', [
+                'disk' => $disk,
+                'folder' => $folder,
+            ]);
+            throw new \RuntimeException("فشل رفع وحفظ الصورة في المجلد: {$folder}");
+        }
+
+        return $storedPath;
     }
 }
