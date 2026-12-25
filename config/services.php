@@ -43,7 +43,7 @@ return [
 
     // Vertex AI (Qol Gazar Assistant)
     'vertex_ai' => [
-        'project_id' => env('VERTEX_PROJECT_ID', 'fast-order-505012'),
+        'project_id' => env('VERTEX_PROJECT_ID', ''),
         'location' => env('VERTEX_LOCATION', 'global'),
         'model' => env('VERTEX_MODEL_NAME', 'gemini-2.5-flash'),
         'fallback_model' => env('VERTEX_FALLBACK_MODEL_NAME', 'gemini-2.5-flash'),

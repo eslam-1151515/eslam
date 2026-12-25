@@ -53,7 +53,7 @@ export default function SuperAdminSalesChatIndex({ settings, stats, conversation
                         </div>
                         {aiHealth.code === 'billing_disabled' && (
                             <a
-                                href="https://console.developers.google.com/billing/enable?project=fast-order-505012"
+                                href="https://console.cloud.google.com/billing"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-block mt-2 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"

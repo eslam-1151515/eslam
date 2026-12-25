@@ -289,7 +289,11 @@ class VertexAiService
         ?int $thinkingBudget = null
     ): array {
         $accessToken = $this->getAccessToken();
-        $projectId = (string) config('services.vertex_ai.project_id', 'fast-order-505012');
+        $projectId = trim((string) config('services.vertex_ai.project_id', ''));
+        if ($projectId === '') {
+            $credentials = $this->loadCredentials();
+            $projectId = trim((string) ($credentials['project_id'] ?? ''));
+        }
         $location = $locationOverride ?: (string) config('services.vertex_ai.location', 'global');
 
         $host = $location === 'global'
