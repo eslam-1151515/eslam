@@ -794,9 +794,28 @@ class QolGazarService
 
                 if (in_array($msg->id, $visionMessageIds, true)) {
                     foreach ($msg->attachments as $att) {
-                        $inlinePart = $this->buildImageInlinePart($att['path'] ?? null);
-                        if ($inlinePart !== null) {
-                            $parts[] = $inlinePart;
+                        $visionUsed = false;
+                        if (!app()->runningUnitTests()) {
+                            $rawPath = ltrim((string) ($att['path'] ?? ''), '/');
+                            if ($rawPath !== '' && str_starts_with($rawPath, 'ai-uploads/') && !str_contains($rawPath, '..')) {
+                                $disk = Storage::disk('public');
+                                if ($disk->exists($rawPath)) {
+                                    $imgBytes = $disk->get($rawPath);
+                                    if (is_string($imgBytes) && $imgBytes !== '') {
+                                        $visionRes = $this->vertexAi->analyzeImageWithVision($imgBytes);
+                                        if ($visionRes['success'] && $visionRes['summary'] !== '') {
+                                            $parts[] = ['text' => "[تحليل الصورة المرفقة (Cloud Vision)]:\n" . $visionRes['summary']];
+                                            $visionUsed = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (!$visionUsed) {
+                            $inlinePart = $this->buildImageInlinePart($att['path'] ?? null);
+                            if ($inlinePart !== null) {
+                                $parts[] = $inlinePart;
+                            }
                         }
                     }
                 }

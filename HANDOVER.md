@@ -1,5 +1,5 @@
 # ملف تسليم المشروع — منصة أوردر سيف (OrderSaif Handover)
-> **تاريخ التحديث:** 22 ديسمبر 2026  
+> **تاريخ التحديث:** 25 ديسمبر 2026  
 > **الإصدار:** الإنتاج الحي (Live Production)  
 > **الموقع الرسمي:** [https://ordersaif.com](https://ordersaif.com)
 
@@ -284,3 +284,9 @@ php artisan test tests/Feature/QolGazarAssistantTest.php
 - [ ] دعم ربط الحساب البنكي المباشر والمحفظة لاستقبال مستحقات التجار التلقائية.
 - [ ] إضافة تصدير بوالص الشحن مجمعة بصيغة PDF لشركات الشحن بضغطة زر واحدة.
 - [ ] مراجعة وإصلاح الاختبار الموجود مسبقاً `GhostOrderBlockerTest::test_blocker_is_ignored_when_disabled`.
+
+---
+
+## 10. سجل تحديث خفض تكلفة Vertex AI (25 ديسمبر 2026)
+- تحويل الموديل الأساسي إلى **`gemini-3.5-flash-lite`** والاحتياطي إلى **`gemini-3.1-flash-lite`** على نقطة `global` فقط (لتوفير ~78–80% من التكلفة قبل مضاعفة سعر `3.8-flash` يوم 1 يناير 2027).
+- نقل تفريغ الفويسات إلى **`Cloud Speech-to-Text API`** وتحليل الصور إلى **`Cloud Vision API`** (تُسحب من الباقة المجانية ورصيد الـ `$300`) مع fallback تلقائي إلى `gemini-3.1-flash-lite` عند أي تعذر.

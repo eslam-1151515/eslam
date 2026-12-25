@@ -45,11 +45,11 @@ return [
     'vertex_ai' => [
         'project_id' => env('VERTEX_PROJECT_ID', ''),
         'location' => env('VERTEX_LOCATION', 'global'),
-        'model' => env('VERTEX_MODEL_NAME', 'gemini-2.5-flash'),
-        'fallback_model' => env('VERTEX_FALLBACK_MODEL_NAME', 'gemini-2.5-flash'),
+        'model' => env('VERTEX_MODEL_NAME', 'gemini-3.5-flash-lite'),
+        'fallback_model' => env('VERTEX_FALLBACK_MODEL_NAME', 'gemini-3.1-flash-lite'),
         'fallback_locations' => array_values(array_filter(array_map(
             'trim',
-            explode(',', (string) env('VERTEX_FALLBACK_LOCATIONS', 'us-central1,europe-west4'))
+            explode(',', (string) env('VERTEX_FALLBACK_LOCATIONS', 'global'))
         ))),
         'credentials_path' => env('VERTEX_CREDENTIALS_PATH', 'storage/app/private/google-vertex.json'),
     ],

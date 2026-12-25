@@ -13,6 +13,8 @@ class VertexAiService
     private const SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
     private const TOKEN_CACHE_KEY = 'vertex_ai_oauth_access_token';
     public const FATAL_ERROR_CACHE_KEY = 'vertex_ai_last_fatal_error';
+    private const VISION_DISABLED_CACHE_KEY = 'google_cloud_vision_disabled';
+    private const STT_DISABLED_CACHE_KEY = 'google_cloud_stt_disabled';
     private const TOKEN_CACHE_TTL_SECONDS = 3000; // 50 minutes
     private const REQUEST_TIMEOUT_SECONDS = 35;
 
@@ -39,20 +41,24 @@ class VertexAiService
         array $functionDeclarations = [],
         ?float $temperature = 0.35,
         int $maxOutputTokens = 2048,
-        ?int $thinkingBudget = null
+        ?int $thinkingBudget = null,
+        ?string $modelOverride = null
     ): array {
         $primaryLocation = trim((string) config('services.vertex_ai.location', 'global')) ?: 'global';
-        $primaryModel = trim((string) config('services.vertex_ai.model', 'gemini-2.5-flash')) ?: 'gemini-2.5-flash';
-        $fallbackModel = trim((string) config('services.vertex_ai.fallback_model', 'gemini-2.5-flash'));
+        $primaryModel = trim((string) ($modelOverride ?: config('services.vertex_ai.model', 'gemini-3.5-flash-lite'))) ?: 'gemini-3.5-flash-lite';
+        $fallbackModel = trim((string) config('services.vertex_ai.fallback_model', 'gemini-3.1-flash-lite'));
 
-        $configuredFallbackLocations = config('services.vertex_ai.fallback_locations', ['us-central1', 'europe-west4']);
+        $configuredFallbackLocations = config('services.vertex_ai.fallback_locations', ['global']);
         if (!is_array($configuredFallbackLocations) || empty($configuredFallbackLocations)) {
-            $configuredFallbackLocations = ['us-central1', 'europe-west4'];
+            $configuredFallbackLocations = ['global'];
         }
-        $fallbackLocations = array_values(array_unique(array_filter(array_map(
-            fn ($loc) => trim((string) $loc),
-            $configuredFallbackLocations
-        ), fn (string $loc) => $loc !== '' && $loc !== $primaryLocation)));
+        $isGlobalGemini3 = $primaryLocation === 'global' && str_starts_with($primaryModel, 'gemini-3.');
+        $fallbackLocations = $isGlobalGemini3
+            ? []
+            : array_values(array_unique(array_filter(array_map(
+                fn ($loc) => trim((string) $loc),
+                $configuredFallbackLocations
+            ), fn (string $loc) => $loc !== '' && $loc !== $primaryLocation)));
 
         $startedAt = microtime(true);
         $attemptErrors = [];
@@ -228,12 +234,26 @@ class VertexAiService
      */
     public function transcribeAudio(string $audioBytes, string $mimeType): array
     {
+        $startedAt = microtime(true);
         $cleanMime = strtolower(trim(explode(';', $mimeType)[0] ?? 'audio/webm'));
         if ($cleanMime === '' || !str_starts_with($cleanMime, 'audio/')) {
             $cleanMime = 'audio/webm';
         }
         if ($cleanMime === 'audio/x-m4a' || $cleanMime === 'audio/m4a') {
             $cleanMime = 'audio/mp4';
+        }
+
+        // 1) أولوية Google Cloud Speech-to-Text (يسحب من الباقة والرصيد المجاني $300) خارج اختبارات الوحدة
+        if (!app()->runningUnitTests() && !Cache::get(self::STT_DISABLED_CACHE_KEY)) {
+            $sttText = $this->transcribeWithCloudStt($audioBytes, $cleanMime);
+            if ($sttText !== null && $sttText !== '') {
+                return [
+                    'success' => true,
+                    'text' => $sttText,
+                    'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                    'error' => null,
+                ];
+            }
         }
 
         $systemInstruction = 'أنت مفرّغ صوتي دقيق. فرّغ الرسالة الصوتية دي لنص دقيق بنفس اللغة واللهجة (عامية مصرية أو عربي أو إنجليزي) بدون أي إضافات أو شرح أو علامات اقتباس. لو الصوت فاضي أو غير مفهوم تماماً رجّع نص فارغ.';
@@ -260,7 +280,8 @@ class VertexAiService
             contents: $contents,
             functionDeclarations: [],
             temperature: 0.1,
-            maxOutputTokens: 1024
+            maxOutputTokens: 1024,
+            modelOverride: 'gemini-3.1-flash-lite'
         );
 
         return [
@@ -269,6 +290,182 @@ class VertexAiService
             'latency_ms' => (int) ($result['latency_ms'] ?? 0),
             'error' => $result['error'] ?? null,
         ];
+    }
+
+    /**
+     * Transcribe audio via Google Cloud Speech-to-Text v1 (covered by free quota / $300 credit).
+     */
+    private function transcribeWithCloudStt(string $audioBytes, string $cleanMime): ?string
+    {
+        if ($audioBytes === '') {
+            return null;
+        }
+
+        $tmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'gc_stt_' . bin2hex(random_bytes(5));
+        try {
+            $token = $this->getAccessToken();
+            $ffmpeg = trim((string) @shell_exec('which ffmpeg 2>/dev/null'));
+            $chunks = [];
+            $encoding = 'WEBM_OPUS';
+            $sampleRate = 48000;
+
+            if ($ffmpeg !== '' && is_executable($ffmpeg)) {
+                @mkdir($tmpDir, 0700, true);
+                $ext = match (true) {
+                    str_contains($cleanMime, 'ogg') => 'ogg',
+                    str_contains($cleanMime, 'mp4'), str_contains($cleanMime, 'm4a') => 'm4a',
+                    str_contains($cleanMime, 'mpeg'), str_contains($cleanMime, 'mp3') => 'mp3',
+                    str_contains($cleanMime, 'wav') => 'wav',
+                    default => 'webm',
+                };
+                $inFile = $tmpDir . DIRECTORY_SEPARATOR . "in.{$ext}";
+                file_put_contents($inFile, $audioBytes);
+                $pattern = $tmpDir . DIRECTORY_SEPARATOR . 'chunk_%03d.flac';
+                $cmd = escapeshellarg($ffmpeg) . ' -y -i ' . escapeshellarg($inFile)
+                    . ' -vn -ac 1 -ar 16000 -c:a flac -f segment -segment_time 50 '
+                    . escapeshellarg($pattern) . ' 2>/dev/null';
+                @exec($cmd, $out, $code);
+                if ($code === 0) {
+                    $files = glob($tmpDir . DIRECTORY_SEPARATOR . 'chunk_*.flac') ?: [];
+                    sort($files);
+                    foreach ($files as $f) {
+                        $b = @file_get_contents($f);
+                        if (is_string($b) && $b !== '') {
+                            $chunks[] = $b;
+                        }
+                    }
+                    if (!empty($chunks)) {
+                        $encoding = 'FLAC';
+                        $sampleRate = 16000;
+                    }
+                }
+            }
+
+            if (empty($chunks)) {
+                if (str_contains($cleanMime, 'ogg')) {
+                    $encoding = 'OGG_OPUS';
+                    $sampleRate = 48000;
+                    $chunks = [$audioBytes];
+                } elseif (str_contains($cleanMime, 'webm')) {
+                    $encoding = 'WEBM_OPUS';
+                    $sampleRate = 48000;
+                    $chunks = [$audioBytes];
+                } else {
+                    return null;
+                }
+            }
+
+            $texts = [];
+            foreach ($chunks as $chunkBytes) {
+                $resp = Http::timeout(25)
+                    ->withToken($token)
+                    ->acceptJson()
+                    ->post('https://speech.googleapis.com/v1/speech:recognize', [
+                        'config' => [
+                            'encoding' => $encoding,
+                            'sampleRateHertz' => $sampleRate,
+                            'languageCode' => 'ar-EG',
+                            'alternativeLanguageCodes' => ['ar-SA', 'en-US'],
+                            'enableAutomaticPunctuation' => true,
+                        ],
+                        'audio' => [
+                            'content' => base64_encode($chunkBytes),
+                        ],
+                    ]);
+
+                if ($resp->status() === 403) {
+                    Cache::put(self::STT_DISABLED_CACHE_KEY, true, 60);
+                    return null;
+                }
+                if (!$resp->successful()) {
+                    return null;
+                }
+                foreach (($resp->json('results') ?? []) as $r) {
+                    $t = trim((string) ($r['alternatives'][0]['transcript'] ?? ''));
+                    if ($t !== '') {
+                        $texts[] = $t;
+                    }
+                }
+            }
+
+            $final = trim(implode(' ', $texts));
+            return $final !== '' ? $final : null;
+        } catch (\Throwable $e) {
+            Log::warning('[VertexAiService] Cloud STT fallback triggered.', ['error' => $e->getMessage()]);
+            return null;
+        } finally {
+            if (is_dir($tmpDir)) {
+                foreach (glob($tmpDir . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
+                    @unlink($f);
+                }
+                @rmdir($tmpDir);
+            }
+        }
+    }
+
+    /**
+     * Analyze an image via Google Cloud Vision API (OCR + Labels) using free quota / $300 credit.
+     *
+     * @return array{success: bool, ocr_text: string, labels: array<int, string>, summary: string}
+     */
+    public function analyzeImageWithVision(string $imageBytes): array
+    {
+        if ($imageBytes === '' || Cache::get(self::VISION_DISABLED_CACHE_KEY)) {
+            return ['success' => false, 'ocr_text' => '', 'labels' => [], 'summary' => ''];
+        }
+
+        try {
+            $token = $this->getAccessToken();
+            $resp = Http::timeout(20)
+                ->withToken($token)
+                ->acceptJson()
+                ->post('https://vision.googleapis.com/v1/images:annotate', [
+                    'requests' => [[
+                        'image' => ['content' => base64_encode($imageBytes)],
+                        'features' => [
+                            ['type' => 'DOCUMENT_TEXT_DETECTION'],
+                            ['type' => 'LABEL_DETECTION', 'maxResults' => 8],
+                        ],
+                    ]],
+                ]);
+
+            if ($resp->status() === 403) {
+                Cache::put(self::VISION_DISABLED_CACHE_KEY, true, 60);
+                return ['success' => false, 'ocr_text' => '', 'labels' => [], 'summary' => ''];
+            }
+            if (!$resp->successful()) {
+                return ['success' => false, 'ocr_text' => '', 'labels' => [], 'summary' => ''];
+            }
+
+            $first = $resp->json('responses.0') ?? [];
+            if (!empty($first['error']['message'])) {
+                return ['success' => false, 'ocr_text' => '', 'labels' => [], 'summary' => ''];
+            }
+
+            $ocrText = trim((string) ($first['fullTextAnnotation']['text'] ?? $first['textAnnotations'][0]['description'] ?? ''));
+            $labels = array_values(array_filter(array_map(
+                fn ($l) => is_array($l) ? trim((string) ($l['description'] ?? '')) : '',
+                $first['labelAnnotations'] ?? []
+            )));
+
+            $summaryParts = [];
+            if ($ocrText !== '') {
+                $summaryParts[] = "النص المقروء من الصورة:\n{$ocrText}";
+            }
+            if (!empty($labels)) {
+                $summaryParts[] = 'عناصر ظاهرة في الصورة: ' . implode('، ', $labels);
+            }
+
+            return [
+                'success' => !empty($summaryParts),
+                'ocr_text' => $ocrText,
+                'labels' => $labels,
+                'summary' => implode("\n", $summaryParts),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('[VertexAiService] Cloud Vision fallback triggered.', ['error' => $e->getMessage()]);
+            return ['success' => false, 'ocr_text' => '', 'labels' => [], 'summary' => ''];
+        }
     }
 
     /**
