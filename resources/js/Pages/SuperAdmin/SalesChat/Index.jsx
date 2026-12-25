@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Head, useForm } from '@inertiajs/react';
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout';
 
-export default function SuperAdminSalesChatIndex({ settings, stats, conversations }) {
+export default function SuperAdminSalesChatIndex({ settings, stats, conversations, aiHealth }) {
     const { data, setData, post, processing, recentlySuccessful } = useForm({
         global_enabled: settings.global_enabled,
         limit_per_minute: settings.limit_per_minute,
@@ -41,6 +41,28 @@ export default function SuperAdminSalesChatIndex({ settings, stats, conversation
             <Head title="مراقبة شات المبيعات الذكي" />
 
             <div className="space-y-6" dir="rtl">
+                {aiHealth && (
+                    <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-4 text-red-900 shadow-sm">
+                        <div className="font-extrabold text-sm">
+                            {aiHealth.code === 'billing_disabled'
+                                ? '⚠️ تنبيه عاجل: فوترة Google Cloud (Vertex AI) متوقفة حالياً — البائعة الذكية وقول جزر متوقفان!'
+                                : '⚠️ تنبيه عاجل: يوجد عطل صلاحيات في اتصال Vertex AI'}
+                        </div>
+                        <div className="text-xs text-red-700 mt-1 break-all">
+                            {aiHealth.message} {aiHealth.occurred_at ? `(${aiHealth.occurred_at})` : ''}
+                        </div>
+                        {aiHealth.code === 'billing_disabled' && (
+                            <a
+                                href="https://console.developers.google.com/billing/enable?project=fast-order-505012"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-block mt-2 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700"
+                            >
+                                تفعيل الفوترة على Google Cloud الآن ↗
+                            </a>
+                        )}
+                    </div>
+                )}
                 <div className="bg-gradient-to-l from-indigo-700 to-rose-600 rounded-2xl p-6 text-white shadow-sm">
                     <h1 className="text-2xl font-extrabold">مراقبة البائعة الذكية وحماية السبام</h1>
                     <p className="text-indigo-100 text-sm mt-1">

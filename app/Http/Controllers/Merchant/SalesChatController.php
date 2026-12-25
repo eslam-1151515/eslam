@@ -35,7 +35,7 @@ class SalesChatController extends Controller
             'custom_instructions' => (string) Setting::get('sales_chat_custom_instructions', '', $tenant->id),
         ];
 
-        $totalConversations = StorefrontAiConversation::where('tenant_id', $tenant->id)->count();
+        $totalConversations = StorefrontAiConversation::where('tenant_id', $tenant->id)->where('message_count', '>', 0)->count();
         $totalMessages = StorefrontAiMessage::where('tenant_id', $tenant->id)->count();
         $ordersQuery = StorefrontAiConversation::where('tenant_id', $tenant->id)->whereNotNull('order_id');
         $ordersCount = (clone $ordersQuery)->count();
@@ -45,6 +45,7 @@ class SalesChatController extends Controller
             : 0;
 
         $conversations = StorefrontAiConversation::where('tenant_id', $tenant->id)
+            ->where('message_count', '>', 0)
             ->orderByDesc('last_message_at')
             ->orderByDesc('id')
             ->limit(40)

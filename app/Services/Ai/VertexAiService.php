@@ -12,6 +12,7 @@ class VertexAiService
     private const TOKEN_URL = 'https://oauth2.googleapis.com/token';
     private const SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
     private const TOKEN_CACHE_KEY = 'vertex_ai_oauth_access_token';
+    public const FATAL_ERROR_CACHE_KEY = 'vertex_ai_last_fatal_error';
     private const TOKEN_CACHE_TTL_SECONDS = 3000; // 50 minutes
     private const REQUEST_TIMEOUT_SECONDS = 35;
 
@@ -37,7 +38,8 @@ class VertexAiService
         array $contents,
         array $functionDeclarations = [],
         ?float $temperature = 0.35,
-        int $maxOutputTokens = 2048
+        int $maxOutputTokens = 2048,
+        ?int $thinkingBudget = null
     ): array {
         $primaryLocation = trim((string) config('services.vertex_ai.location', 'global')) ?: 'global';
         $primaryModel = trim((string) config('services.vertex_ai.model', 'gemini-2.5-flash')) ?: 'gemini-2.5-flash';
@@ -63,7 +65,8 @@ class VertexAiService
             $functionDeclarations,
             $temperature,
             $maxOutputTokens,
-            $startedAt
+            $startedAt,
+            $thinkingBudget
         ): array {
             $response = $this->callModel(
                 model: $model,
@@ -72,13 +75,18 @@ class VertexAiService
                 functionDeclarations: $functionDeclarations,
                 temperature: $temperature ?? 0.35,
                 maxOutputTokens: $maxOutputTokens,
-                locationOverride: $location
+                locationOverride: $location,
+                thinkingBudget: $thinkingBudget
             );
 
             $response['latency_ms'] = (int) round((microtime(true) - $startedAt) * 1000);
+            Cache::forget(self::FATAL_ERROR_CACHE_KEY);
 
             return $response;
         };
+
+        $isFatal = false;
+        $errorCode = 'api_error';
 
         // 1. Primary attempt + 1 automatic retry on transient errors
         for ($attempt = 1; $attempt <= 2; $attempt++) {
@@ -94,6 +102,17 @@ class VertexAiService
                     'error' => $lastError,
                 ]);
 
+                if ($this->isFatalBillingOrAuthError($lastError)) {
+                    $isFatal = true;
+                    $errorCode = str_contains(strtolower($lastError), 'billing') ? 'billing_disabled' : 'permission_denied';
+                    Cache::put(self::FATAL_ERROR_CACHE_KEY, [
+                        'code' => $errorCode,
+                        'message' => mb_substr($lastError, 0, 300),
+                        'occurred_at' => now()->format('Y-m-d H:i:s'),
+                    ], 900);
+                    break;
+                }
+
                 if ($attempt === 1 && !$this->isNotFoundError($lastError) && $this->isRetryableError($lastError)) {
                     if (!$isUnitTesting) {
                         usleep(500_000);
@@ -104,26 +123,28 @@ class VertexAiService
             }
         }
 
-        // 2. Multi-region fallback with the primary model
-        foreach ($fallbackLocations as $fallbackLocation) {
-            if (!$isUnitTesting && ($lastError === null || !$this->isNotFoundError($lastError))) {
-                usleep(400_000);
-            }
-            try {
-                return $runAttempt($fallbackLocation, $primaryModel);
-            } catch (\Throwable $e) {
-                $lastError = $e->getMessage();
-                $attemptErrors[] = "{$fallbackLocation}/{$primaryModel}: {$lastError}";
-                Log::warning('[VertexAiService] Fallback region failed.', [
-                    'location' => $fallbackLocation,
-                    'model' => $primaryModel,
-                    'error' => $lastError,
-                ]);
+        // 2. Multi-region fallback with the primary model (skip immediately on fatal billing/auth error)
+        if (!$isFatal) {
+            foreach ($fallbackLocations as $fallbackLocation) {
+                if (!$isUnitTesting && ($lastError === null || !$this->isNotFoundError($lastError))) {
+                    usleep(400_000);
+                }
+                try {
+                    return $runAttempt($fallbackLocation, $primaryModel);
+                } catch (\Throwable $e) {
+                    $lastError = $e->getMessage();
+                    $attemptErrors[] = "{$fallbackLocation}/{$primaryModel}: {$lastError}";
+                    Log::warning('[VertexAiService] Fallback region failed.', [
+                        'location' => $fallbackLocation,
+                        'model' => $primaryModel,
+                        'error' => $lastError,
+                    ]);
+                }
             }
         }
 
-        // 3. Fallback model on primary location (only if distinct from primary model)
-        if ($fallbackModel !== '' && $fallbackModel !== $primaryModel) {
+        // 3. Fallback model on primary location (only if distinct from primary model and not fatal)
+        if (!$isFatal && $fallbackModel !== '' && $fallbackModel !== $primaryModel) {
             if (!$isUnitTesting && ($lastError === null || !$this->isNotFoundError($lastError))) {
                 usleep(400_000);
             }
@@ -142,6 +163,8 @@ class VertexAiService
 
         Log::error('[VertexAiService] All attempts failed.', [
             'error' => $lastError,
+            'error_code' => $errorCode,
+            'fatal' => $isFatal,
             'errors' => $attemptErrors,
             'primary_location' => $primaryLocation,
             'primary_model' => $primaryModel,
@@ -159,7 +182,21 @@ class VertexAiService
             'model_used' => $primaryModel,
             'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
             'error' => $lastError ?? 'Unknown Vertex AI error',
+            'fatal' => $isFatal,
+            'error_code' => $errorCode,
         ];
+    }
+
+    private function isFatalBillingOrAuthError(string $message): bool
+    {
+        $lower = strtolower($message);
+        foreach (['http 403', 'permission_denied', 'billing to be enabled', 'billing_disabled', 'api_key_invalid'] as $needle) {
+            if (str_contains($lower, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isNotFoundError(string $message): bool
@@ -248,7 +285,8 @@ class VertexAiService
         array $functionDeclarations,
         float $temperature,
         int $maxOutputTokens,
-        ?string $locationOverride = null
+        ?string $locationOverride = null,
+        ?int $thinkingBudget = null
     ): array {
         $accessToken = $this->getAccessToken();
         $projectId = (string) config('services.vertex_ai.project_id', 'fast-order-505012');
@@ -266,9 +304,13 @@ class VertexAiService
         ];
 
         if (str_starts_with($model, 'gemini-2.5-')) {
-            $budget = !empty($functionDeclarations)
-                ? (int) config('services.vertex_ai.thinking_budget', 512)
-                : 0;
+            if ($thinkingBudget !== null) {
+                $budget = max(0, $thinkingBudget);
+            } else {
+                $budget = !empty($functionDeclarations)
+                    ? (int) config('services.vertex_ai.thinking_budget', 512)
+                    : 0;
+            }
             $generationConfig['thinkingConfig'] = [
                 'thinkingBudget' => max(0, $budget),
             ];
@@ -325,7 +367,7 @@ class VertexAiService
             if (!is_array($part)) {
                 continue;
             }
-            if (isset($part['text']) && is_string($part['text'])) {
+            if (isset($part['text']) && is_string($part['text']) && empty($part['thought'])) {
                 $textParts[] = $part['text'];
             }
             if (isset($part['functionCall']) && is_array($part['functionCall'])) {

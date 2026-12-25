@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Setting;
 use App\Models\StorefrontAiConversation;
 use App\Models\StorefrontAiMessage;
+use App\Services\Ai\VertexAiService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Inertia\Inertia;
 
 class SalesChatMonitorController extends Controller
@@ -22,7 +24,7 @@ class SalesChatMonitorController extends Controller
         ];
 
         $stats = [
-            'total_conversations' => StorefrontAiConversation::count(),
+            'total_conversations' => StorefrontAiConversation::where('message_count', '>', 0)->count(),
             'total_messages' => StorefrontAiMessage::count(),
             'today_messages' => StorefrontAiMessage::where('created_at', '>=', now()->startOfDay())->count(),
             'orders_closed' => StorefrontAiConversation::whereNotNull('order_id')->count(),
@@ -32,6 +34,7 @@ class SalesChatMonitorController extends Controller
         ];
 
         $conversations = StorefrontAiConversation::with('tenant:id,name,slug,base_currency')
+            ->where('message_count', '>', 0)
             ->orderByDesc('last_message_at')
             ->orderByDesc('id')
             ->limit(60)
@@ -56,6 +59,7 @@ class SalesChatMonitorController extends Controller
             'settings' => $globalSettings,
             'stats' => $stats,
             'conversations' => $conversations,
+            'aiHealth' => Cache::get(VertexAiService::FATAL_ERROR_CACHE_KEY),
         ]);
     }
 

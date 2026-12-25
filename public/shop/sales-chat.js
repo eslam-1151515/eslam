@@ -230,6 +230,10 @@
         '</div>';
     }
 
+    if (payload.whatsapp_fallback && payload.whatsapp_fallback.url) {
+      html += '<a class="os-sc-wa-btn" href="' + escapeHtml(payload.whatsapp_fallback.url) + '" target="_blank" rel="noopener noreferrer">💬 ' + escapeHtml(payload.whatsapp_fallback.label || 'تواصل عبر واتساب') + '</a>';
+    }
+
     return html;
   }
 
@@ -310,7 +314,7 @@
     var footerWrap = document.getElementById('osScFooterWrap');
     if (!footerWrap || !state.config) return;
 
-    var placeholder = state.config.dialect === 'sa' ? 'اكتبي سؤالك أو اسم المنتج...' : 'اكتبي سؤالك أو الكود اللي بتدوري عليه...';
+    var placeholder = state.config.dialect === 'sa' ? 'اكتب سؤالك أو اسم المنتج...' : 'اكتب سؤالك أو المنتج اللي بتدور عليه...';
 
     if (state.recording) {
       var mins = String(Math.floor(state.recordSeconds / 60)).padStart(2, '0');
@@ -418,7 +422,7 @@
             '<img class="os-sc-header-avatar" src="' + escapeHtml(avatar) + '" alt="' + escapeHtml(persona) + '">' +
             '<div>' +
               '<h4 class="os-sc-header-title">' + escapeHtml(persona) + ' • ' + escapeHtml(state.config.store_name || '') + '</h4>' +
-              '<p class="os-sc-header-sub"><span></span>' + (state.config.dialect === 'sa' ? 'متصلة الآن • أساعدك في الطلب' : 'متصلة الآن • هساعدك تختاري وتطلبي') + '</p>' +
+              '<p class="os-sc-header-sub"><span></span>' + (state.config.dialect === 'sa' ? 'متصلة الآن • أساعدك في الطلب' : 'متصلة الآن • هساعدك تختار وتطلب') + '</p>' +
             '</div>' +
           '</div>' +
           '<div class="os-sc-header-actions">' +
@@ -505,7 +509,7 @@
       })
       .catch(function () {
         state.queue.shift();
-        state.messages.push({ role: 'assistant', content: 'تعذر الاتصال حالياً، تأكدي من الإنترنت وحاولي تاني.' });
+        state.messages.push({ role: 'assistant', content: 'تعذر الاتصال حالياً، تأكد من الإنترنت وحاول تاني.' });
         state.processing = false;
         renderMessages();
         processQueue();

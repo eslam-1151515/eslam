@@ -342,6 +342,17 @@ class StorefrontSalesToolExecutor
                 $lines[] = 'أمثلة أسعار الشحن: ' . implode('، ', $govs);
             }
 
+            $hasActiveCoupons = Coupon::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->where('is_active', true)
+                ->where(function ($q) {
+                    $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+                })
+                ->exists();
+            if ($hasActiveCoupons) {
+                $lines[] = 'ملاحظة الكوبونات: المتجر يدعم أكواد الخصم عند الإدخال في الطلب.';
+            }
+
             return implode("\n", $lines);
         });
     }
@@ -655,6 +666,38 @@ class StorefrontSalesToolExecutor
 
             if (mb_strlen($base) > 3 && str_ends_with($base, 'ه')) {
                 $terms[] = mb_substr($base, 0, mb_strlen($base) - 1);
+            }
+        }
+
+        // مرادفات المقاسات الكبيرة والخاصة
+        if (
+            str_contains($norm, 'مقاسات كبيره')
+            || str_contains($norm, 'مقاس كبير')
+            || str_contains($norm, 'مقاسات خاصه')
+            || str_contains($norm, 'بلاس سايز')
+        ) {
+            foreach (['3x', '4x', '5x', '3xl', '4xl', '5xl', 'خاصه'] as $syn) {
+                $terms[] = $syn;
+            }
+        }
+
+        // تطابق صيغ المقاسات الشائعة (مثل 4xl <-> 4x و 2xl <-> 2x <-> xxl)
+        $sizeAliases = [
+            '2x' => ['2xl', 'xxl'],
+            '2xl' => ['2x', 'xxl'],
+            'xxl' => ['2x', '2xl'],
+            '3x' => ['3xl', 'xxxl'],
+            '3xl' => ['3x', 'xxxl'],
+            '4x' => ['4xl', 'xxxxl'],
+            '4xl' => ['4x', 'xxxxl'],
+            '5x' => ['5xl'],
+            '5xl' => ['5x'],
+        ];
+        foreach ($terms as $t) {
+            if (isset($sizeAliases[$t])) {
+                foreach ($sizeAliases[$t] as $alias) {
+                    $terms[] = $alias;
+                }
             }
         }
 

@@ -42,6 +42,52 @@ class StorefrontSalesAiService
         ];
     }
 
+    private function resolveVisitorPersona(Tenant $tenant, string $cleanToken, bool $forceRotate = false): array
+    {
+        $customNamesRaw = Setting::get('sales_chat_persona_names', '["سارة","سعاد","زينب"]', $tenant->id);
+        $customNames = is_array($customNamesRaw) ? $customNamesRaw : (json_decode((string) $customNamesRaw, true) ?: []);
+        $personas = StorefrontSalesDialectResolver::getPersonasForTenant($tenant->id, $customNames);
+        $cacheKey = "sf_chat_persona_{$tenant->id}_{$cleanToken}";
+
+        if (!$forceRotate) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && !empty($cached['name'])) {
+                return $cached;
+            }
+        }
+
+        // تثبيت نفس البائعة طالما لم تمر ساعتان منذ آخر محادثة لنفس الزائر
+        $previous = StorefrontAiConversation::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('visitor_token', $cleanToken)
+            ->latest('id')
+            ->first();
+
+        $chosen = null;
+        if ($previous) {
+            $lastActivity = $previous->last_message_at ?? $previous->updated_at ?? $previous->created_at;
+            if (!$forceRotate && $lastActivity && $lastActivity->gt(now()->subHours(self::PERSONA_ROTATION_HOURS))) {
+                $chosen = [
+                    'name' => $previous->persona_name,
+                    'avatar' => $previous->persona_avatar ?: ($personas[0]['avatar'] ?? '/images/sales-avatars/sara.jpg'),
+                ];
+            } elseif (count($personas) > 1) {
+                $alternatives = array_values(array_filter($personas, fn ($p) => $p['name'] !== $previous->persona_name));
+                if (!empty($alternatives)) {
+                    $chosen = $alternatives[array_rand($alternatives)];
+                }
+            }
+        }
+
+        if (!$chosen) {
+            $chosen = $personas[array_rand($personas)];
+        }
+
+        Cache::put($cacheKey, $chosen, now()->addHours(self::PERSONA_ROTATION_HOURS));
+
+        return $chosen;
+    }
+
     public function getOrCreateConversation(Tenant $tenant, string $visitorToken, ?string $ip = null): StorefrontAiConversation
     {
         $cleanToken = substr(preg_replace('/[^a-zA-Z0-9_-]/', '', $visitorToken), 0, 64);
@@ -61,37 +107,7 @@ class StorefrontSalesAiService
         }
 
         $dialectMeta = StorefrontSalesDialectResolver::resolve($tenant);
-        $customNamesRaw = Setting::get('sales_chat_persona_names', '["سارة","سعاد","زينب"]', $tenant->id);
-        $customNames = is_array($customNamesRaw) ? $customNamesRaw : (json_decode((string) $customNamesRaw, true) ?: []);
-        $personas = StorefrontSalesDialectResolver::getPersonasForTenant($tenant->id, $customNames);
-
-        // تثبيت نفس البائعة طالما لم تمر ساعتان منذ آخر محادثة لنفس الزائر
-        $previous = StorefrontAiConversation::query()
-            ->where('tenant_id', $tenant->id)
-            ->where('visitor_token', $cleanToken)
-            ->latest('id')
-            ->first();
-
-        $chosen = null;
-        if ($previous) {
-            $lastActivity = $previous->last_message_at ?? $previous->updated_at ?? $previous->created_at;
-            if ($lastActivity && $lastActivity->gt(now()->subHours(self::PERSONA_ROTATION_HOURS))) {
-                $chosen = [
-                    'name' => $previous->persona_name,
-                    'avatar' => $previous->persona_avatar ?: ($personas[0]['avatar'] ?? '/images/sales-avatars/sara.jpg'),
-                ];
-            } elseif (count($personas) > 1) {
-                // بعد مرور ساعتين نفضّل اختيار اسم مختلف عن المحادثة السابقة
-                $alternatives = array_values(array_filter($personas, fn ($p) => $p['name'] !== $previous->persona_name));
-                if (!empty($alternatives)) {
-                    $chosen = $alternatives[array_rand($alternatives)];
-                }
-            }
-        }
-
-        if (!$chosen) {
-            $chosen = $personas[array_rand($personas)];
-        }
+        $chosen = $this->resolveVisitorPersona($tenant, $cleanToken);
 
         return StorefrontAiConversation::create([
             'tenant_id' => $tenant->id,
@@ -118,28 +134,51 @@ class StorefrontSalesAiService
             return ['enabled' => false];
         }
 
-        $conversation = $this->getOrCreateConversation($tenant, $visitorToken, $ip);
+        $cleanToken = substr(preg_replace('/[^a-zA-Z0-9_-]/', '', $visitorToken), 0, 64);
+        if ($cleanToken === '') {
+            $cleanToken = Str::random(32);
+        }
+
+        // عدم إنشاء صف جديد في قاعدة البيانات عند فتح الصفحة فقط (الإنشاء عند أول رسالة حقيقية)
+        $conversation = StorefrontAiConversation::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('visitor_token', $cleanToken)
+            ->where('status', 'active')
+            ->latest('id')
+            ->first();
+
+        if ($conversation) {
+            $personaName = $conversation->persona_name;
+            $personaAvatar = $conversation->persona_avatar ?: '/images/sales-avatars/sara.jpg';
+            $messages = $conversation->messages()
+                ->orderByDesc('id')
+                ->limit(40)
+                ->get()
+                ->reverse()
+                ->map(fn (StorefrontAiMessage $m) => $this->formatMessage($m))
+                ->values()
+                ->all();
+            $msgCount = (int) $conversation->message_count;
+        } else {
+            $persona = $this->resolveVisitorPersona($tenant, $cleanToken);
+            $personaName = $persona['name'];
+            $personaAvatar = $persona['avatar'] ?: '/images/sales-avatars/sara.jpg';
+            $messages = [];
+            $msgCount = 0;
+        }
+
         $customWelcome = trim((string) Setting::get('sales_chat_welcome_message', '', $tenant->id));
         $welcome = $customWelcome !== ''
-            ? str_replace(['{persona}', '{store}', '{name}'], [$conversation->persona_name, $storeName, ''], $customWelcome)
-            : str_replace(['{persona}', '{store}', '{name}'], [$conversation->persona_name, $storeName, ''], $dialectMeta['welcome_template']);
-
-        $messages = $conversation->messages()
-            ->orderByDesc('id')
-            ->limit(40)
-            ->get()
-            ->reverse()
-            ->map(fn (StorefrontAiMessage $m) => $this->formatMessage($m))
-            ->values()
-            ->all();
+            ? str_replace(['{persona}', '{store}', '{name}'], [$personaName, $storeName, ''], $customWelcome)
+            : str_replace(['{persona}', '{store}', '{name}'], [$personaName, $storeName, ''], $dialectMeta['welcome_template']);
 
         $limits = $this->getLimits();
 
         return [
             'enabled' => true,
-            'visitor_token' => $conversation->visitor_token,
-            'persona_name' => $conversation->persona_name,
-            'persona_avatar' => $conversation->persona_avatar ?: '/images/sales-avatars/sara.jpg',
+            'visitor_token' => $cleanToken,
+            'persona_name' => $personaName,
+            'persona_avatar' => $personaAvatar,
             'store_name' => $storeName,
             'dialect' => $dialectMeta['dialect'],
             'currency' => $dialectMeta['currency'],
@@ -147,7 +186,7 @@ class StorefrontSalesAiService
             'welcome_message' => trim(preg_replace('/\s+/', ' ', $welcome)),
             'quick_replies' => $dialectMeta['quick_replies'],
             'messages' => $messages,
-            'remaining_session_messages' => max(0, $limits['per_session'] - (int) $conversation->message_count),
+            'remaining_session_messages' => max(0, $limits['per_session'] - $msgCount),
             'allow_orders' => (string) Setting::get('sales_chat_allow_orders', '1', $tenant->id) !== '0',
             'whatsapp' => (string) Setting::get('whatsapp', '', $tenant->id),
         ];
@@ -155,13 +194,32 @@ class StorefrontSalesAiService
 
     public function startNewConversation(Tenant $tenant, string $visitorToken, ?string $ip = null): array
     {
+        $cleanToken = substr(preg_replace('/[^a-zA-Z0-9_-]/', '', $visitorToken), 0, 64);
+        if ($cleanToken === '') {
+            $cleanToken = Str::random(32);
+        }
+
+        $lastConv = StorefrontAiConversation::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('visitor_token', $cleanToken)
+            ->latest('id')
+            ->first();
+
         StorefrontAiConversation::query()
             ->where('tenant_id', $tenant->id)
-            ->where('visitor_token', substr(preg_replace('/[^a-zA-Z0-9_-]/', '', $visitorToken), 0, 64))
+            ->where('visitor_token', $cleanToken)
             ->where('status', 'active')
             ->update(['status' => 'closed']);
 
-        return $this->getInitState($tenant, $visitorToken, $ip);
+        if ($lastConv) {
+            $lastActivity = $lastConv->last_message_at ?? $lastConv->updated_at ?? $lastConv->created_at;
+            if ($lastActivity && $lastActivity->lte(now()->subHours(self::PERSONA_ROTATION_HOURS))) {
+                Cache::forget("sf_chat_persona_{$tenant->id}_{$cleanToken}");
+                $this->resolveVisitorPersona($tenant, $cleanToken, true);
+            }
+        }
+
+        return $this->getInitState($tenant, $cleanToken, $ip);
     }
 
     /**
@@ -314,7 +372,7 @@ class StorefrontSalesAiService
         Cache::put($minKey, $minCount + 1, 65);
 
         // حفظ رسالة العميل
-        StorefrontAiMessage::create([
+        $userMsg = StorefrontAiMessage::create([
             'conversation_id' => $conversation->id,
             'tenant_id' => $tenant->id,
             'role' => 'user',
@@ -376,13 +434,17 @@ class StorefrontSalesAiService
         $totalTokensOut = 0;
         $modelUsed = null;
 
+        $aiFailed = false;
+        $aiErrorCode = null;
+
         for ($round = 0; $round < self::MAX_TOOL_ROUNDS; $round++) {
             $aiRes = $this->vertexAi->generateContent(
                 systemInstruction: $systemPrompt,
                 contents: $contents,
                 functionDeclarations: $declarations,
                 temperature: 0.4,
-                maxOutputTokens: 1024
+                maxOutputTokens: 1024,
+                thinkingBudget: 0
             );
 
             $totalLatency += (int) ($aiRes['latency_ms'] ?? 0);
@@ -391,9 +453,8 @@ class StorefrontSalesAiService
             $modelUsed = $aiRes['model_used'] ?? $modelUsed;
 
             if (!$aiRes['success']) {
-                $finalText = $isSaudi
-                    ? 'معذرة يا قمر، صار ضغط بسيط عندي الآن. ممكن تكررين رسالتك بعد لحظة؟'
-                    : 'معلش يا قمر حصل ضغط بسيط لحظة، ممكن تبعتي رسالتك تاني؟';
+                $aiFailed = true;
+                $aiErrorCode = (string) ($aiRes['error_code'] ?? 'api_error');
                 break;
             }
 
@@ -446,10 +507,55 @@ class StorefrontSalesAiService
             ];
         }
 
-        if ($finalText === '') {
-            $finalText = $isSaudi
-                ? 'أبشري، كيف أقدر أساعدك أكثر؟'
-                : 'تحت أمرك، تحبي أساعدك في حاجة تانية؟';
+        // عند فشل خدمة الذكاء الاصطناعي: تراجع نظيف بدون تلويث قاعدة البيانات أو خصم الحصة أو إرفاق منتجات عشوائية
+        if ($aiFailed) {
+            try {
+                $userMsg->delete();
+                $freshCount = max(0, (int) $conversation->fresh()->message_count - 1);
+                $conversation->update(['message_count' => $freshCount]);
+            } catch (\Throwable $e) {
+            }
+
+            $rawWa = trim((string) Setting::get('whatsapp', '', $tenant->id));
+            $waDigits = preg_replace('/[^0-9]/', '', $rawWa);
+            $waFallback = null;
+            if ($waDigits && strlen($waDigits) >= 9) {
+                if (!$isSaudi && str_starts_with($waDigits, '01') && strlen($waDigits) === 11) {
+                    $waDigits = '2' . $waDigits;
+                } elseif ($isSaudi && str_starts_with($waDigits, '05') && strlen($waDigits) === 10) {
+                    $waDigits = '966' . substr($waDigits, 1);
+                }
+                $waUrl = 'https://wa.me/' . $waDigits . '?text=' . rawurlencode("مرحباً، كنت أسأل من المتجر: {$cleanText}");
+                $waFallback = [
+                    'url' => $waUrl,
+                    'phone' => $rawWa,
+                    'label' => $isSaudi ? 'تواصل معنا على واتساب الآن' : 'كلمنا على واتساب مباشرة',
+                ];
+            }
+
+            if ($waFallback) {
+                $fallbackMsg = $isSaudi
+                    ? 'عذراً، المساعدة الآلية متوقفة مؤقتاً حالياً. تقدر تتواصل معنا مباشرة على واتساب وسنرد عليك فوراً!'
+                    : 'معلش، الشات الآلي فيه عطل مؤقت حالياً. تقدر تكلمنا مباشرة على واتساب وهنرد عليك فوراً!';
+            } else {
+                $fallbackMsg = $isSaudi
+                    ? 'عذراً، المساعدة الآلية متوقفة مؤقتاً حالياً. تقدر تتصفح المنتجات وتطلب مباشرة من المتجر.'
+                    : 'معلش، الشات الآلي فيه عطل مؤقت حالياً. تقدر تتصفح المنتجات وتطلب مباشرة من المتجر.';
+            }
+
+            return [
+                'ok' => true,
+                'ai_failed' => true,
+                'error_code' => $aiErrorCode,
+                'message' => [
+                    'id' => 0,
+                    'role' => 'assistant',
+                    'content' => $fallbackMsg,
+                    'rich_payload' => $waFallback ? ['whatsapp_fallback' => $waFallback] : null,
+                    'created_at' => now()->format('H:i'),
+                ],
+                'remaining_session_messages' => max(0, $limits['per_session'] - (int) $conversation->fresh()->message_count),
+            ];
         }
 
         // تنظيف القوائم المكررة
@@ -491,9 +597,21 @@ class StorefrontSalesAiService
 
         $finalText = $this->sanitizeAssistantText($finalText);
         if ($finalText === '') {
-            $finalText = $isSaudi
-                ? 'أبشري، هذي الصور المتاحة، وتقدرين تشوفين باقي الأكواد من الرابط وتقولين لي الكود وأكملك الطلب فوراً.'
-                : 'تحت أمرك، دي الصور المتاحة، وتقدري تشوفي باقي الأكواد من اللينك وتقوليلي الكود هنا وأنا هكملك الأوردر فوراً.';
+            if (!empty($mergedUi['products'])) {
+                $firstP = $mergedUi['products'][0];
+                $pName = $firstP['name'] ?? 'المنتج';
+                $pPrice = (int) round((float) ($firstP['price'] ?? 0));
+                $pSym = $firstP['currency_symbol'] ?? $dialectMeta['currency_symbol'];
+                $pDisc = (int) ($firstP['discount_percent'] ?? 0);
+                $discTxt = $pDisc > 0 ? " (عليه خصم {$pDisc}%)" : '';
+                $finalText = $isSaudi
+                    ? "أبشري! هذا «{$pName}» بسعر {$pPrice} {$pSym}{$discTxt}. تقدر تختار اللون أو المقاس أو الكود المطلوب وأكملك الطلب، ولو تبغى منتج ثاني قول لي!"
+                    : "تحت أمرك! ده «{$pName}» بسعر {$pPrice} {$pSym}{$discTxt}. لو حابب تطلب قولي اللون أو المقاس أو الكود وهكملك الأوردر فوراً، ولو عايز منتج تاني غيره قوليلي!";
+            } else {
+                $finalText = $isSaudi
+                    ? 'أبشري، هذي الصور المتاحة، وتقدر تشوف باقي الأكواد من الرابط وتقول لي الكود وأكملك الطلب فوراً.'
+                    : 'تحت أمرك، دي الصور المتاحة، وتقدر تشوف باقي الأكواد من اللينك وتقولي الكود هنا وأنا هكملك الأوردر فوراً.';
+            }
         }
 
         $assistantMsg = StorefrontAiMessage::create([
@@ -704,7 +822,12 @@ class StorefrontSalesAiService
 - استمرارية الذاكرة: راجعي دائماً الرسائل السابقة ومحتويات السلة والمنتج المفتوح؛ اربطي أي سؤال متابعة ("والشحن بكام؟"، "وريني ألوانه") بالسياق السابق بدون إعادة السؤال.
 
 قواعد الشخصية والمبيعات:
-- تحدثي دائماً عن نفسك بصيغة بنت (أنا {$conversation->persona_name} / هساعدك)، وخاطبي العميل بصيغة مناسبة لكلامه أو اسمه (مذكر للرجل، مؤنث للبنت، محايد لطيف لو مش واضح)، وبأسلوب طبيعي دافئ ومختصر بدون تطويل أو كلام روبوتي.
+- تحدثي دائماً عن نفسك بصيغة بنت (أنا {$conversation->persona_name} / هساعدك).
+- المخاطبة الراقية حسب الجنس: ممنوع تماماً تنادي العميل بـ «يا قمر» أو «يا جميلة» أو «يا حبيبتي» أو «يا ست الكل» إلا لو تأكدتِ من كلامه أو اسمه إنها بنت فعلاً. لو العميل راجل أو المنتج رجالي/شبابي أو مش واضح، خاطبيه بأسلوب راقٍ ومحترم محايد أو مذكر («أهلاً بك»، «منورنا»، «تحت أمرك»، «أستاذ [الاسم]»). وممنوع تماماً كلمة «يا فندم».
+- ممنوع تسمّي رقم المنتج الداخلي (#61) «كود المنتج» عشان العميل ما يتلخبطش بينه وبين أكواد الألوان (كود 21، كود 26). لما المنتجات تكون ظاهرة ككروت تحت الرسالة، ممنوع تكرري قائمة روابط لكل منتج؛ ابعتي اللينك النسبي `/shop/product.html?id=...` فقط لما العميل يحتاج يشوف باقي الأكواد أو الصور لمنتج معين.
+- لو السلة فيها منتجات بالفعل والعميل قال عايز أعمل أوردر، ذكّريه بالمنتج اللي في السلة واتأكدي من مقاسه/لونه/كوده الأول قبل ما تطلبي الاسم والموبايل والعنوان.
+- أسئلة المقاسات بالوزن والطول (مثل «2XL بيلبس كام كيلو؟»): راجعي وصف المنتج أولاً؛ لو مفيش جدول مقاسات في الوصف، ادي تقدير تقريبي عملي مفيد للوزن مع نصيحة إنه يختار مقاس أكبر درجة لو بيحب اللبس واسع.
+- ممنوع تقولي «شوفي صفحتنا على الفيسبوك»؛ لو سأل عن كود خصم وملوش كود معاه، وضّحي له إن الأسعار عليها خصومات مباشرة حالياً (واذكري أبرز خصم لو موجود) ولو معاه كود خصم يبعته ونطبقه فوراً. ولو طلب فيديو، اعتذري بلطف إن الفيديوهات مش متاحة جوه الشات واعرضي صور المنتج أو رابط صفحته.
 - ممنوع تماماً كتابة `[Image: ...]` أو `![...](...)` أو أي رابط صورة (`.jpg`/`.png`/`.webp`) أو اختراع أي دومين خارجي مثل `https://deja.style/...`. الصور تظهر تلقائياً كصور حقيقية تحت الرسالة عند استدعاء `get_product_images`. للروابط استخدمي الرابط النسبي فقط `/shop/product.html?id=...`.
 - ممنوع الهلوسة أو تأليف أي سعر أو كود أو لون أو خصم أو شحن: كل معلومة يجب أن تجلبيها من الأدوات المتاحة لكِ أو من ملخص الكتالوج أدناه.
 - افهمي الفرق بين الأقسام، الطرحات، الألوان، المقاسات، والأكواد (مثل كود 21، كود 26). لو طلبت صورة كود أو منتج استخدمي `get_product_images`.
@@ -773,11 +896,20 @@ PROMPT;
     private function shouldAutoAttachProducts(string $userText): bool
     {
         $normalized = mb_strtolower($userText);
+
+        // تجنب إرفاق منتجات عشوائية عند السؤال عن كوبون/كود خصم أو الشكوى من عدد الصور
+        foreach (['كود خصم', 'كود الخصم', 'كوبون', 'مفيش غير صور', 'صورة واحدة', 'صوره واحده', 'فيديو'] as $exclude) {
+            if (str_contains($normalized, $exclude)) {
+                return false;
+            }
+        }
+
         $triggers = [
             'وريني', 'عندك ايه', 'عندكم ايه', 'اللي عندك', 'الموجود', 'المنتجات',
-            'الاقسام', 'الأقسام', 'بكام', 'بكم', 'الاسعار', 'الأسعار', 'عروض', 'خصم', 'خصومات',
+            'الاقسام', 'الأقسام', 'بكام', 'بكم', 'الاسعار', 'الأسعار', 'عروض', 'خصومات',
             'الأكثر مبيعا', 'الأكثر مبيعاً', 'الاكثر مبيعا', 'اكثر مبيعا',
-            'طرحه', 'طرحة', 'طرحتين', 'طرح', 'اشوف', 'أشوف', 'صور', 'كتالوج', 'وش عندكم', 'ابغى اشوف',
+            'طرحه', 'طرحة', 'طرحتين', 'طرح', 'اشوف', 'أشوف', 'وريني الصور', 'كتالوج', 'وش عندكم', 'ابغى اشوف',
+            'مقاسات كبيرة', 'مقاسات كبيره', 'مقاسات خاصة', 'مقاسات خاصه',
         ];
         foreach ($triggers as $t) {
             if (str_contains($normalized, $t)) {
@@ -891,6 +1023,9 @@ PROMPT;
         if (!empty($incoming['order_created'])) {
             $target['order_created'] = $incoming['order_created'];
         }
+        if (!empty($incoming['whatsapp_fallback'])) {
+            $target['whatsapp_fallback'] = $incoming['whatsapp_fallback'];
+        }
     }
 
     private function compactUiPayload(array $ui): ?array
@@ -902,6 +1037,7 @@ PROMPT;
             'cart_actions' => $ui['cart_actions'] ?: null,
             'order_summary' => $ui['order_summary'] ?: null,
             'order_created' => $ui['order_created'] ?: null,
+            'whatsapp_fallback' => $ui['whatsapp_fallback'] ?? null,
         ], fn ($v) => $v !== null);
 
         return empty($compact) ? null : $compact;

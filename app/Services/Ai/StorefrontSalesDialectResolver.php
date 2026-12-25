@@ -43,7 +43,7 @@ class StorefrontSalesDialectResolver
                 'region_label' => 'المنطقة',
                 'phone_label' => 'رقم الجوال',
                 'phone_rule' => '10 أرقام يبدأ بـ 05 (مثال: 05XXXXXXXX)',
-                'welcome_template' => 'أهلاً فيكِ {name} 🌷 أنا {persona} من فريق {store}، كيف أقدر أساعدك اليوم؟ تحبين تشوفين العروض ولا أدلك على منتج معين؟',
+                'welcome_template' => 'أهلاً بك في {store} 🌷 أنا {persona}، يسعدني أساعدك اليوم! تحب تشوف العروض ولا أدلك على منتج معين؟',
                 'quick_replies' => [
                     '🔥 وش العروض والخصومات؟',
                     '✨ الأكثر مبيعاً عندكم',
@@ -62,11 +62,11 @@ class StorefrontSalesDialectResolver
             'region_label' => 'المحافظة',
             'phone_label' => 'رقم التليفون',
             'phone_rule' => '11 رقم يبدأ بـ 01 (مثال: 01XXXXXXXXX)',
-            'welcome_template' => 'أهلاً بيكي {name} 🌷 أنا {persona} من {store}، منورانا! قوليلي بتدوري على إيه أو تحبي أوريكي العروض والأكواد الموجودة؟',
+            'welcome_template' => 'أهلاً بك في {store} 🌷 أنا {persona}، يسعدني أساعدك! تحب تشوف العروض ولا بتدور على منتج معين؟',
             'quick_replies' => [
                 '🔥 إيه العروض والخصومات؟',
                 '✨ الأكثر مبيعاً عندكم',
-                '🛍️ عايزة أعمل أوردر',
+                '🛍️ أعمل أوردر الآن',
             ],
         ];
     }

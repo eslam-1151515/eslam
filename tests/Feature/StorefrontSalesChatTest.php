@@ -842,6 +842,10 @@ class StorefrontSalesChatTest extends TestCase
         $firstPersona = $first['persona_name'];
         $firstAvatar = $first['persona_avatar'];
 
+        // إنشاء محادثة فعلية عند أول تفاعل حتى نتحقق من قاعدة الساعتين على قاعدة البيانات
+        $conv = $service->getOrCreateConversation($tenant, 'v_sticky_1', '5.5.5.5');
+        $this->assertSame($firstPersona, $conv->persona_name);
+
         // إعادة تعيين المحادثة خلال أقل من ساعتين -> تثبيت نفس الشخصية والأفاتار
         $resetSoon = $service->startNewConversation($tenant, 'v_sticky_1', '5.5.5.5');
         $this->assertSame($firstPersona, $resetSoon['persona_name']);
@@ -916,5 +920,137 @@ class StorefrontSalesChatTest extends TestCase
         $this->assertCount(1, $products);
         $this->assertTrue($products[0]['is_bestseller'] ?? false);
         $this->assertNotEmpty($products[0]['price_tiers'] ?? []);
+    }
+
+    public function test_init_state_does_not_create_empty_conversation_rows(): void
+    {
+        $tenant = $this->makeTenant('lazy-init-store', 'EGP', 'EG');
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+
+        $countBefore = StorefrontAiConversation::where('tenant_id', $tenant->id)->count();
+        $state1 = $service->getInitState($tenant, 'v_lazy_1', '7.7.7.7');
+        $state2 = $service->getInitState($tenant, 'v_lazy_1', '7.7.7.7');
+
+        $this->assertTrue($state1['enabled']);
+        $this->assertSame($state1['persona_name'], $state2['persona_name']);
+        $this->assertSame($countBefore, StorefrontAiConversation::where('tenant_id', $tenant->id)->count());
+    }
+
+    public function test_ai_failure_rolls_back_user_message_does_not_attach_products_and_returns_whatsapp_fallback(): void
+    {
+        $tenant = $this->makeTenant('fail-wa-store', 'EGP', 'EG');
+        Setting::set('whatsapp', '01099887766', 'general', $tenant->id);
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'طرح',
+            'name_ar' => 'طرح',
+        ]);
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طرحة تجريبية',
+            'price' => 200,
+            'price_after' => 200,
+            'stock' => 10,
+        ]);
+
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $vertexMock->shouldReceive('generateContent')->once()->andReturn([
+            'success' => false,
+            'text' => '',
+            'function_calls' => [],
+            'raw_parts' => [],
+            'tokens_in' => null,
+            'tokens_out' => null,
+            'model_used' => 'gemini-2.5-flash',
+            'latency_ms' => 500,
+            'error' => 'Vertex AI HTTP 403: billing disabled',
+            'fatal' => true,
+            'error_code' => 'billing_disabled',
+        ]);
+
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+        $res = $service->handleMessage($tenant, 'v_fail_1', 'بكام الطرحة؟', '8.8.8.9');
+
+        $this->assertTrue($res['ok']);
+        $this->assertTrue($res['ai_failed'] ?? false);
+        $this->assertSame('billing_disabled', $res['error_code'] ?? null);
+        $this->assertEmpty($res['message']['rich_payload']['products'] ?? []);
+        $this->assertStringContainsString('wa.me/201099887766', $res['message']['rich_payload']['whatsapp_fallback']['url'] ?? '');
+
+        $conv = StorefrontAiConversation::where('tenant_id', $tenant->id)->where('visitor_token', 'v_fail_1')->first();
+        $this->assertNotNull($conv);
+        $this->assertSame(0, (int) $conv->message_count);
+        $this->assertSame(0, $conv->messages()->count());
+    }
+
+    public function test_big_size_search_synonyms_match_3x_4x_5x_products(): void
+    {
+        $tenant = $this->makeTenant('bigsize-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'ملابس شبابي',
+            'name_ar' => 'ملابس شبابي',
+        ]);
+
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'تراك رياضي مريح',
+            'price' => 650,
+            'price_after' => 650,
+            'sizes' => ['3X', '4X', '5X'],
+            'stock' => 20,
+        ]);
+
+        $executor = new StorefrontSalesToolExecutor();
+
+        $res1 = $executor->execute($tenant, 'search_products', ['query' => 'اي الموجود مقاسات كبيرة']);
+        $this->assertTrue($res1['result']['ok']);
+        $this->assertEmpty($res1['result']['fallback_used'] ?? false);
+        $this->assertCount(1, $res1['result']['products']);
+
+        $res2 = $executor->execute($tenant, 'search_products', ['query' => '4xl']);
+        $this->assertTrue($res2['result']['ok']);
+        $this->assertEmpty($res2['result']['fallback_used'] ?? false);
+        $this->assertCount(1, $res2['result']['products']);
+    }
+
+    public function test_coupon_question_does_not_auto_attach_random_products(): void
+    {
+        $tenant = $this->makeTenant('coupon-q-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'ملابس',
+            'name_ar' => 'ملابس',
+        ]);
+        Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'جاكيت شتوي',
+            'price' => 500,
+            'price_after' => 500,
+            'stock' => 10,
+        ]);
+
+        $vertexMock = Mockery::mock(VertexAiService::class);
+        $vertexMock->shouldReceive('generateContent')->once()->andReturn([
+            'success' => true,
+            'text' => 'لو معاك كود خصم ابعته وهنطبقه فوراً!',
+            'function_calls' => [],
+            'raw_parts' => [],
+            'tokens_in' => 80,
+            'tokens_out' => 20,
+            'model_used' => 'gemini-2.5-flash',
+            'latency_ms' => 100,
+            'error' => null,
+        ]);
+
+        $service = new StorefrontSalesAiService($vertexMock, new StorefrontSalesToolExecutor());
+        $res = $service->handleMessage($tenant, 'v_coupon_1', 'فين كود الخصم', '9.9.9.1');
+
+        $this->assertTrue($res['ok']);
+        $this->assertEmpty($res['message']['rich_payload']['products'] ?? []);
     }
 }
