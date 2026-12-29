@@ -976,7 +976,7 @@ class QolGazarAssistantTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_vertex_ai_service_uses_gemini_studio_config_first_and_falls_back_to_vertex_on_429(): void
+    public function test_vertex_ai_service_uses_gemini_studio_config_first(): void
     {
         config([
             'services.gemini_studio.enabled' => true,
@@ -990,10 +990,9 @@ class QolGazarAssistantTest extends TestCase
             'services.vertex_ai.fallback_locations' => [],
         ]);
 
-        // Pre-seed Vertex token so we can verify it is NOT hit when Studio succeeds
         Cache::flush();
 
-        // Case 1: Google AI Studio returns 200 on first model -> Vertex OAuth/endpoint never called
+        // Google AI Studio returns 200 on first model -> Vertex OAuth/endpoint never called
         Http::fake([
             'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent*' => Http::response([
                 'candidates' => [[
@@ -1005,14 +1004,28 @@ class QolGazarAssistantTest extends TestCase
         ]);
 
         $svc = app(VertexAiService::class);
-        $res1 = $svc->generateContent('نظام', [['role' => 'user', 'parts' => [['text' => 'هاي']]]]);
+        $res = $svc->generateContent('نظام', [['role' => 'user', 'parts' => [['text' => 'هاي']]]]);
 
-        $this->assertTrue($res1['success']);
-        $this->assertSame('gemini-helium', $res1['model_used']);
-        $this->assertSame('أهلاً من ستديو', $res1['text']);
+        $this->assertTrue($res['success']);
+        $this->assertSame('gemini-helium', $res['model_used']);
+        $this->assertSame('أهلاً من ستديو', $res['text']);
         Http::assertNotSent(fn ($req) => str_contains($req->url(), 'aiplatform.googleapis.com') || str_contains($req->url(), 'oauth2.googleapis.com'));
+    }
 
-        // Case 2: Both Studio models return 429 -> falls back seamlessly to Vertex AI
+    public function test_vertex_ai_service_falls_back_to_vertex_when_gemini_studio_returns_429(): void
+    {
+        config([
+            'services.gemini_studio.enabled' => true,
+            'services.gemini_studio.api_key' => 'test-studio-key',
+            'services.gemini_studio.models' => ['gemini-helium', 'gemini-3.5-flash-lite'],
+            'services.gemini_studio.timeout' => 15,
+            'services.vertex_ai.project_id' => 'test-project',
+            'services.vertex_ai.location' => 'global',
+            'services.vertex_ai.model' => 'gemini-3.5-flash-lite',
+            'services.vertex_ai.fallback_model' => '',
+            'services.vertex_ai.fallback_locations' => [],
+        ]);
+
         Cache::flush();
         Cache::put('vertex_ai_oauth_access_token', 'fake-vertex-token', 3000);
 
@@ -1028,11 +1041,12 @@ class QolGazarAssistantTest extends TestCase
             ], 200),
         ]);
 
-        $res2 = $svc->generateContent('نظام', [['role' => 'user', 'parts' => [['text' => 'هاي']]]]);
+        $svc = app(VertexAiService::class);
+        $res = $svc->generateContent('نظام', [['role' => 'user', 'parts' => [['text' => 'هاي']]]]);
 
-        $this->assertTrue($res2['success']);
-        $this->assertSame('gemini-3.5-flash-lite', $res2['model_used']);
-        $this->assertSame('أهلاً من فيرتكس', $res2['text']);
+        $this->assertTrue($res['success']);
+        $this->assertSame('gemini-3.5-flash-lite', $res['model_used']);
+        $this->assertSame('أهلاً من فيرتكس', $res['text']);
         Http::assertSent(fn ($req) => str_contains($req->url(), 'aiplatform.googleapis.com'));
     }
 }
