@@ -485,20 +485,6 @@ class VertexAiService
         ?string $locationOverride = null,
         ?int $thinkingBudget = null
     ): array {
-        $accessToken = $this->getAccessToken();
-        $projectId = trim((string) config('services.vertex_ai.project_id', ''));
-        if ($projectId === '') {
-            $credentials = $this->loadCredentials();
-            $projectId = trim((string) ($credentials['project_id'] ?? ''));
-        }
-        $location = $locationOverride ?: (string) config('services.vertex_ai.location', 'global');
-
-        $host = $location === 'global'
-            ? 'aiplatform.googleapis.com'
-            : "{$location}-aiplatform.googleapis.com";
-
-        $url = "https://{$host}/v1/projects/{$projectId}/locations/{$location}/publishers/google/models/{$model}:generateContent";
-
         $generationConfig = [
             'temperature' => $temperature,
             'maxOutputTokens' => $maxOutputTokens,
@@ -535,18 +521,38 @@ class VertexAiService
             ];
         }
 
-        $httpResponse = Http::timeout(self::REQUEST_TIMEOUT_SECONDS)
-            ->withToken($accessToken)
-            ->acceptJson()
-            ->post($url, $payload);
-
-        if ($httpResponse->status() === 401) {
-            Cache::forget(self::TOKEN_CACHE_KEY);
+        $studioRes = $this->tryGoogleAiStudioGenerate($payload, $model);
+        if ($studioRes !== null) {
+            $httpResponse = $studioRes['response'];
+            $model = $studioRes['model'];
+        } else {
             $accessToken = $this->getAccessToken();
+            $projectId = trim((string) config('services.vertex_ai.project_id', ''));
+            if ($projectId === '') {
+                $credentials = $this->loadCredentials();
+                $projectId = trim((string) ($credentials['project_id'] ?? ''));
+            }
+            $location = $locationOverride ?: (string) config('services.vertex_ai.location', 'global');
+
+            $host = $location === 'global'
+                ? 'aiplatform.googleapis.com'
+                : "{$location}-aiplatform.googleapis.com";
+
+            $url = "https://{$host}/v1/projects/{$projectId}/locations/{$location}/publishers/google/models/{$model}:generateContent";
+
             $httpResponse = Http::timeout(self::REQUEST_TIMEOUT_SECONDS)
                 ->withToken($accessToken)
                 ->acceptJson()
                 ->post($url, $payload);
+
+            if ($httpResponse->status() === 401) {
+                Cache::forget(self::TOKEN_CACHE_KEY);
+                $accessToken = $this->getAccessToken();
+                $httpResponse = Http::timeout(self::REQUEST_TIMEOUT_SECONDS)
+                    ->withToken($accessToken)
+                    ->acceptJson()
+                    ->post($url, $payload);
+            }
         }
 
         if (!$httpResponse->successful()) {
@@ -735,5 +741,82 @@ class VertexAiService
     private function base64UrlEncode(string $data): string
     {
         return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+    }
+
+    /**
+     * الأولوية 1: Google AI Studio المجاني بالترتيب (مع مهلة مؤقتة عند نفاد الحصة).
+     */
+    private function tryGoogleAiStudioGenerate(array $payload, string &$modelUsed): ?array
+    {
+        $enabled = (bool) config('services.gemini_studio.enabled', true);
+        $key = trim((string) config('services.gemini_studio.api_key', ''));
+        if (!$enabled || $key === '') {
+            return null;
+        }
+
+        $configuredModels = config('services.gemini_studio.models', ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+        $models = is_array($configuredModels)
+            ? array_values(array_filter(array_map('trim', $configuredModels)))
+            : array_values(array_filter(array_map('trim', explode(',', (string) $configuredModels))));
+        if (empty($models)) {
+            return null;
+        }
+
+        $timeout = (int) config('services.gemini_studio.timeout', 20);
+        if ($timeout < 5) {
+            $timeout = 20;
+        }
+
+        // Ignore TTS or GCS-only payloads
+        if (str_ends_with(strtolower($modelUsed), '-tts')) {
+            return null;
+        }
+        $encoded = json_encode($payload);
+        if ($encoded !== false && strpos($encoded, 'gs://') !== false) {
+            return null;
+        }
+
+        foreach ($models as $studioModel) {
+            $cdKey = 'ai_studio_cd:' . md5($studioModel);
+            if (Cache::has($cdKey)) {
+                continue;
+            }
+
+            $studioUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($studioModel) . ':generateContent?key=' . rawurlencode($key);
+            try {
+                $res = Http::timeout($timeout)->acceptJson()->post($studioUrl, $payload);
+                if ($res->successful() && !empty($res->json('candidates.0.content.parts'))) {
+                    return ['response' => $res, 'model' => $studioModel];
+                }
+
+                $status = $res->status();
+                $body = mb_substr($res->body(), 0, 350);
+                if ($status === 429) {
+                    $isDaily = (bool) preg_match('/per\s*day|PerDay|RPD|GenerateRequestsPerDay/i', $body);
+                    Cache::put($cdKey, 1, $isDaily ? 600 : 30);
+                    Log::warning("[AIStudio] 429 ({$studioModel}) -> next");
+                    continue;
+                }
+                if ($status === 404) {
+                    Cache::put($cdKey, 1, 3600);
+                    Log::warning("[AIStudio] 404 ({$studioModel}) -> next");
+                    continue;
+                }
+                if ($status === 400) {
+                    Log::warning("[AIStudio] 400 ({$studioModel}) -> Vertex fallback");
+                    return null;
+                }
+                if ($status === 403) {
+                    Cache::put($cdKey, 1, 300);
+                    Log::warning("[AIStudio] 403 ({$studioModel}) -> next");
+                    continue;
+                }
+                Log::warning("[AIStudio] HTTP {$status} ({$studioModel}) -> next");
+            } catch (\Throwable $e) {
+                Log::warning("[AIStudio] error ({$studioModel}): " . $e->getMessage());
+            }
+        }
+
+        return null;
     }
 }

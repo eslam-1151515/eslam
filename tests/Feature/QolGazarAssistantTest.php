@@ -948,4 +948,91 @@ class QolGazarAssistantTest extends TestCase
         $apiLegacy = $this->getJson($this->merchantUrl($this->tenantA, "/public-api/products/{$pvLegacy->id}"))->assertOk();
         $this->assertStringContainsString('r.png', (string) $apiLegacy->json('data.color_images.أحمر'));
     }
+
+    public function test_authorization_allows_pivot_member_and_super_admin_and_blocks_unrelated_merchant(): void
+    {
+        // 1) Multi-store/staff user linked to tenantA via tenant_users pivot (primary tenant_id is tenantB)
+        $pivotMember = User::factory()->create([
+            'tenant_id' => $this->tenantB->id,
+            'user_type' => 'merchant',
+            'is_active' => true,
+        ]);
+        $pivotMember->tenants()->attach($this->tenantA->id, ['role' => 'owner', 'permissions' => json_encode([])]);
+
+        $this->actingAs($pivotMember)
+            ->getJson($this->merchantUrl($this->tenantA, '/admin/ai-assistant/state'))
+            ->assertOk()
+            ->assertJsonStructure(['version', 'messages', 'pending_actions']);
+
+        // 2) Super Admin can access without an impersonation cookie
+        $this->actingAs($this->superAdmin)
+            ->getJson($this->merchantUrl($this->tenantA, '/admin/ai-assistant/state'))
+            ->assertOk()
+            ->assertJsonStructure(['version', 'messages', 'pending_actions']);
+
+        // 3) Unrelated merchant from tenantB still receives 403
+        $this->actingAs($this->merchantB)
+            ->getJson($this->merchantUrl($this->tenantA, '/admin/ai-assistant/state'))
+            ->assertForbidden();
+    }
+
+    public function test_vertex_ai_service_uses_gemini_studio_config_first_and_falls_back_to_vertex_on_429(): void
+    {
+        config([
+            'services.gemini_studio.enabled' => true,
+            'services.gemini_studio.api_key' => 'test-studio-key',
+            'services.gemini_studio.models' => ['gemini-helium', 'gemini-3.5-flash-lite'],
+            'services.gemini_studio.timeout' => 15,
+            'services.vertex_ai.project_id' => 'test-project',
+            'services.vertex_ai.location' => 'global',
+            'services.vertex_ai.model' => 'gemini-3.5-flash-lite',
+            'services.vertex_ai.fallback_model' => '',
+            'services.vertex_ai.fallback_locations' => [],
+        ]);
+
+        // Pre-seed Vertex token so we can verify it is NOT hit when Studio succeeds
+        Cache::flush();
+
+        // Case 1: Google AI Studio returns 200 on first model -> Vertex OAuth/endpoint never called
+        Http::fake([
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => 'أهلاً من ستديو']]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 10, 'candidatesTokenCount' => 5],
+            ], 200),
+            '*' => Http::response(['error' => ['message' => 'Should not be called']], 500),
+        ]);
+
+        $svc = app(VertexAiService::class);
+        $res1 = $svc->generateContent('نظام', [['role' => 'user', 'parts' => [['text' => 'هاي']]]]);
+
+        $this->assertTrue($res1['success']);
+        $this->assertSame('gemini-helium', $res1['model_used']);
+        $this->assertSame('أهلاً من ستديو', $res1['text']);
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), 'aiplatform.googleapis.com') || str_contains($req->url(), 'oauth2.googleapis.com'));
+
+        // Case 2: Both Studio models return 429 -> falls back seamlessly to Vertex AI
+        Cache::flush();
+        Cache::put('vertex_ai_oauth_access_token', 'fake-vertex-token', 3000);
+
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'error' => ['code' => 429, 'message' => 'Quota exceeded per day'],
+            ], 429),
+            'https://aiplatform.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => 'أهلاً من فيرتكس']]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 12, 'candidatesTokenCount' => 6],
+            ], 200),
+        ]);
+
+        $res2 = $svc->generateContent('نظام', [['role' => 'user', 'parts' => [['text' => 'هاي']]]]);
+
+        $this->assertTrue($res2['success']);
+        $this->assertSame('gemini-3.5-flash-lite', $res2['model_used']);
+        $this->assertSame('أهلاً من فيرتكس', $res2['text']);
+        Http::assertSent(fn ($req) => str_contains($req->url(), 'aiplatform.googleapis.com'));
+    }
 }

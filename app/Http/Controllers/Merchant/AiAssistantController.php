@@ -41,13 +41,11 @@ class AiAssistantController extends Controller
 
         $isMember = (int) $user->tenant_id === (int) $tenant->id;
         $isOwner = $user->ownedTenants()->where('id', $tenant->id)->exists();
-        $isImpersonating = $user->isSuperAdmin() && (
-            $request->session()->has('impersonated_tenant_id')
-            || $request->cookie('impersonate_token') !== null
-        );
+        $isPivotMember = $user->tenants()->where('tenants.id', $tenant->id)->exists();
+        $isSuperAdmin = $user->isSuperAdmin();
 
-        if (!$isMember && !$isOwner && !$isImpersonating) {
-            abort(403);
+        if (!$isSuperAdmin && !$isMember && !$isOwner && !$isPivotMember) {
+            abort(403, 'ليس لديك صلاحية استخدام قول جزر في هذا المتجر. تأكد من تسجيل الدخول بحساب هذا المتجر.');
         }
 
         return $tenant;

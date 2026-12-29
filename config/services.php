@@ -54,4 +54,15 @@ return [
         'credentials_path' => env('VERTEX_CREDENTIALS_PATH', 'storage/app/private/google-vertex.json'),
     ],
 
+    // Google AI Studio (Free tier priority before Vertex AI)
+    'gemini_studio' => [
+        'enabled' => filter_var(env('ENABLE_GEMINI_STUDIO_FIRST', true), FILTER_VALIDATE_BOOLEAN),
+        'api_key' => env('GEMINI_STUDIO_API_KEY', ''),
+        'models' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('GEMINI_STUDIO_MODELS', 'gemini-helium,gemini-3.5-flash-lite,gemini-3.1-flash-lite'))
+        ))),
+        'timeout' => max(5, (int) env('GEMINI_STUDIO_TIMEOUT_SECONDS', 20)),
+    ],
+
 ];
