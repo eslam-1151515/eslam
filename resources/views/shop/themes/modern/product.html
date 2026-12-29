@@ -95,6 +95,7 @@
 
         <!-- ملخص الشحن والإجمالي -->
         <div id="quickCheckoutSummary" style="margin-top: 6px; padding: 12px 16px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; font-family: Cairo, sans-serif;">
+          <div id="qcCartItemsBox" style="display: none; border-bottom: 1px dashed #cbd5e1; padding-bottom: 8px; margin-bottom: 2px;"></div>
           <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.95rem; color: #475569;">
             <span style="font-weight: 600;">تكلفة الشحن</span>
             <span id="qcShippingCost" style="font-weight: 700; color: #64748b;">—</span>
@@ -1295,6 +1296,9 @@
             piecesSelections: piecesSelections,
           });
           window.BirdCart.updateCartCount();
+          if (typeof window.updateQuickCheckoutSummary === 'function') {
+            window.updateQuickCheckoutSummary();
+          }
         }
 
         if (typeof fbq !== 'undefined') {
@@ -1986,6 +1990,16 @@
       return variantSum;
     };
 
+    window.removeQcCartItem = function(index) {
+      if (!window.BirdCart || typeof window.BirdCart.getCart !== 'function') return;
+      const items = window.BirdCart.getCart() || [];
+      if (index < 0 || index >= items.length) return;
+      items.splice(index, 1);
+      if (typeof window.BirdCart.saveCart === 'function') window.BirdCart.saveCart(items);
+      if (typeof window.BirdCart.updateCartCount === 'function') window.BirdCart.updateCartCount();
+      if (typeof window.updateQuickCheckoutSummary === 'function') window.updateQuickCheckoutSummary();
+    };
+
     window.updateQuickCheckoutSummary = function() {
       const p = window.currentProductData;
       if (!p) return;
@@ -2007,15 +2021,64 @@
         btn.dataset.price = (finalQty > 0) ? (productTotal / finalQty) : productTotal;
       });
 
+      const cartItems = (window.BirdCart && typeof window.BirdCart.getCart === 'function') ? (window.BirdCart.getCart() || []) : [];
+      const cartBox = document.getElementById('qcCartItemsBox');
+      let checkoutSubtotal = productTotal;
+      let allItemsFree = (p.shipping_type === 'free');
+
+      if (cartItems.length > 0) {
+        const cartSubtotal = cartItems.reduce((sum, it) => sum + ((Number(it.price) || 0) * (Number(it.qty) || 1)), 0);
+        const cartTotalQty = cartItems.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
+        checkoutSubtotal = cartSubtotal;
+        allItemsFree = cartItems.every(it => it.shipping_type === 'free');
+
+        if (cartBox) {
+          const esc = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          const fmt = (v) => (window.BirdCart && window.BirdCart.formatEGP) ? window.BirdCart.formatEGP(v) : v;
+          const rowsHtml = cartItems.map((it, idx) => {
+            const metaParts = [];
+            if (it.selectedColor) metaParts.push(it.selectedColor);
+            if (it.selectedSize) metaParts.push(it.selectedSize);
+            if (it.options && typeof it.options === 'object') {
+              Object.values(it.options).forEach(val => {
+                if (val && String(val).trim() !== '') metaParts.push(String(val));
+              });
+            }
+            const qtyNum = Number(it.qty) || 1;
+            const linePrice = (Number(it.price) || 0) * qtyNum;
+            const metaStr = metaParts.length ? `<div style="font-size:0.76rem;color:#64748b;margin-top:1px;">${esc(metaParts.join(' • '))}</div>` : '';
+            return `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:6px 0;${idx > 0 ? 'border-top:1px solid #f1f5f9;' : ''}">` +
+              `<div style="flex:1;min-width:0;">` +
+                `<div style="font-size:0.86rem;font-weight:700;color:#1e293b;line-height:1.3;">${esc(it.name || 'منتج')}${qtyNum > 1 ? ` <span style="color:#475569;font-weight:600;">× ${qtyNum}</span>` : ''}</div>` +
+                metaStr +
+              `</div>` +
+              `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">` +
+                `<span style="font-size:0.85rem;font-weight:800;color:#0f172a;white-space:nowrap;">${fmt(linePrice)}</span>` +
+                `<button type="button" onclick="window.removeQcCartItem(${idx})" title="إزالة من السلة" aria-label="إزالة" style="border:none;background:#fee2e2;color:#dc2626;width:22px;height:22px;border-radius:6px;cursor:pointer;font-size:14px;line-height:1;display:inline-flex;align-items:center;justify-content:center;">&times;</button>` +
+              `</div>` +
+            `</div>`;
+          }).join('');
+
+          cartBox.innerHTML = `<div style="font-size:0.84rem;font-weight:800;color:#0f172a;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;">` +
+            `<span>المنتجات في سلتك الآن (${cartTotalQty} ${cartTotalQty === 1 ? 'قطعة' : 'قطع'})</span>` +
+            `<span style="color:#2563eb;font-weight:800;">${fmt(cartSubtotal)}</span>` +
+          `</div>${rowsHtml}`;
+          cartBox.style.display = 'block';
+        }
+      } else if (cartBox) {
+        cartBox.innerHTML = '';
+        cartBox.style.display = 'none';
+      }
+
       let shippingCost = 0;
       const shippingEl = document.getElementById('qcShippingCost');
       const govSelect = document.getElementById('quickGovernorateSelect');
-      const qualifiedFreeShipping = Boolean(window.FreeShippingBar && window.FreeShippingBar.isQualified(productTotal));
+      const qualifiedFreeShipping = Boolean(window.FreeShippingBar && window.FreeShippingBar.isQualified(checkoutSubtotal));
 
       if (window.FreeShippingBar && typeof window.FreeShippingBar.render === 'function') {
-        window.FreeShippingBar.render('#productFreeShippingBar', productTotal, {
+        window.FreeShippingBar.render('#productFreeShippingBar', checkoutSubtotal, {
           showCta: false,
-          allItemsFree: p.shipping_type === 'free',
+          allItemsFree: allItemsFree,
           hideWhenAllItemsFree: true,
           compact: true
         });
@@ -2028,10 +2091,10 @@
         if (gov) govShippingPrice = Number(gov.price !== undefined ? gov.price : (gov.shipping_cost || 0)) || 0;
       }
 
-      if (p.shipping_type === 'free' || qualifiedFreeShipping) {
+      if (allItemsFree || qualifiedFreeShipping) {
         shippingCost = 0;
         if (shippingEl) {
-          if (qualifiedFreeShipping && p.shipping_type !== 'free' && govShippingPrice > 0) {
+          if (qualifiedFreeShipping && !allItemsFree && govShippingPrice > 0) {
             const origFmt = (window.BirdCart && window.BirdCart.formatEGP) ? window.BirdCart.formatEGP(govShippingPrice) : govShippingPrice;
             shippingEl.innerHTML = `<span style="text-decoration:line-through;color:#94a3b8;font-size:0.82rem;margin-left:6px;">${origFmt}</span><span style="color:#16a34a;font-weight:800;">شحن مجاني 🎉</span>`;
           } else {
@@ -2055,12 +2118,18 @@
         }
       }
 
-      const grandTotal = productTotal + shippingCost;
+      const grandTotal = checkoutSubtotal + shippingCost;
       const totalEl = document.getElementById('qcTotalAmount');
       if (totalEl) {
         totalEl.innerHTML = (window.BirdCart && window.BirdCart.formatEGP) ? window.BirdCart.formatEGP(grandTotal) : grandTotal;
       }
     };
+
+    window.addEventListener('storage', function (e) {
+      if (e.key === 'bird_cart' && typeof window.updateQuickCheckoutSummary === 'function') {
+        window.updateQuickCheckoutSummary();
+      }
+    });
 
     window.addEventListener('store:settings-loaded', function () {
       if (typeof window.updateQuickCheckoutSummary === 'function') {

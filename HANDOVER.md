@@ -290,3 +290,18 @@ php artisan test tests/Feature/QolGazarAssistantTest.php
 ## 10. سجل تحديث خفض تكلفة Vertex AI (25 ديسمبر 2026)
 - تحويل الموديل الأساسي إلى **`gemini-3.5-flash-lite`** والاحتياطي إلى **`gemini-3.1-flash-lite`** على نقطة `global` فقط (لتوفير ~78–80% من التكلفة قبل مضاعفة سعر `3.8-flash` يوم 1 يناير 2027).
 - نقل تفريغ الفويسات إلى **`Cloud Speech-to-Text API`** وتحليل الصور إلى **`Cloud Vision API`** (تُسحب من الباقة المجانية ورصيد الـ `$300`) مع fallback تلقائي إلى `gemini-3.1-flash-lite` عند أي تعذر.
+
+---
+
+## 11. سجل تحديث شات المبيعات وتقسيم الصفحات وإصلاح عرض السلة (29 ديسمبر 2026)
+- **صفحة مراقبة السوبر أدمن (`/sales-chat`):**
+  - تحويل جدول المحادثات إلى نظام صفحات (Pagination — 20 محادثة/صفحة) مع بحث بالاسم/الهاتف/IP/رقم الأوردر في [`SalesChatMonitorController.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Http/Controllers/SuperAdmin/SalesChatMonitorController.php) و[`SuperAdmin/SalesChat/Index.jsx`](file:///e:/programing/flutter%20project/ordersaif.com/resources/js/Pages/SuperAdmin/SalesChat/Index.jsx).
+  - إضافة جدول **«توزيع المحادثات حسب المتجر»** يعرض لكل متجر: عدد الشاتات، إجمالي الرسائل الفعلية (عميل + بائعة)، عدد رسائل العميل، المتوسط لكل شات، الأوردرات المقفولة، وآخر شات، مع فلترة فورية بضغطة واحدة.
+  - تنسيق الخط العريض `**...**` وإظهار شارات المنتجات والصور والأوردرات داخل نافذة عرض المحادثة.
+- **إصلاح شكوى عميلة Deja (عرض محتويات السلة في صفحة المنتج):**
+  - السبب الفعلي: ملخص الطلب السريع `#quickCheckoutSummary` كان يعرض سعر المنتج الحالي فقط بدون عرض محتويات `BirdCart` رغم أن النموذج يرسل السلة كاملة عند التأكيد، مما جعل العميلة تظن أن قطعة واحدة فقط أُضيفت وتضيف كل قطعة مرتين.
+  - الحل في كل الثيمات الـ 5 (`product.html`): إضافة `#qcCartItemsBox` لعرض كل المنتجات والأكواد/الألوان والكميات مع زر إزالة لكل صنف، ومزامنة الإجمالي والشحن المجاني فوراً عند الإضافة (`handleCartAction`) أو التعديل من الشات (`sales-chat.js?v=20261229a`) أو عبر `storage` event.
+- **تطوير البائعة الذكية وتفريغ الصوت:**
+  - إزالة `en-US` من `alternativeLanguageCodes` في `Cloud Speech-to-Text` داخل [`VertexAiService.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/VertexAiService.php) لمنع تحويل العامية المصرية لنص إنجليزي عشوائي، وتحسين توجيه Gemini الاحتياطي.
+  - دعم البحث عن صور عدة أكواد مفصولة بفاصلة (`97, 6, 91, 7`) بمطابقة حدود رقمية دقيقة داخل [`StorefrontSalesToolExecutor.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/StorefrontSalesToolExecutor.php).
+  - تحديث تعليمات [`StorefrontSalesAiService.php`](file:///e:/programing/flutter%20project/ordersaif.com/app/Services/Ai/StorefrontSalesAiService.php): لهجة مصرية طبيعية بدون فصحى جافة، تكيف فوري مع المذكر/المؤنث، منع طباعة رقم المنتج الداخلي `#ID`، إرسال صور أكواد السلة فوراً عند طلبها، وعدم تكرار أسئلة التأكيد.

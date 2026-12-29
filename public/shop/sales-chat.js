@@ -108,6 +108,9 @@
         if (window.BirdCart && window.BirdCart.updateCartCount) {
           window.BirdCart.updateCartCount();
         }
+        if (typeof window.updateQuickCheckoutSummary === 'function') {
+          window.updateQuickCheckoutSummary();
+        }
       } catch (e) {}
     });
   }

@@ -11,6 +11,7 @@ use App\Models\ProductImage;
 use App\Models\Setting;
 use App\Models\ShippingGovernorate;
 use App\Models\StorefrontAiConversation;
+use App\Models\StorefrontAiMessage;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Ai\StorefrontSalesAiService;
@@ -1052,5 +1053,143 @@ class StorefrontSalesChatTest extends TestCase
 
         $this->assertTrue($res['ok']);
         $this->assertEmpty($res['message']['rich_payload']['products'] ?? []);
+    }
+
+    public function test_super_admin_sales_chat_paginates_and_breaks_down_by_store(): void
+    {
+        $admin = User::factory()->create([
+            'tenant_id' => null,
+            'user_type' => 'super_admin',
+            'is_active' => true,
+            'email' => 'sa-sales-chat-page@ordersaif.test',
+        ]);
+
+        $tenantA = $this->makeTenant('deja-stats', 'EGP', 'EG');
+        $tenantB = $this->makeTenant('vestora-stats', 'EGP', 'EG');
+
+        // 22 محادثة لمتجر A (للتأكد من التقسيم 20 في الصفحة الأولى)
+        for ($i = 1; $i <= 22; $i++) {
+            $conv = StorefrontAiConversation::create([
+                'tenant_id' => $tenantA->id,
+                'visitor_token' => "v_a_{$i}",
+                'persona_name' => 'سارة',
+                'dialect' => 'eg',
+                'currency' => 'EGP',
+                'message_count' => 1,
+                'last_message_at' => now()->subMinutes($i),
+            ]);
+            StorefrontAiMessage::create([
+                'conversation_id' => $conv->id,
+                'tenant_id' => $tenantA->id,
+                'role' => 'user',
+                'content' => "رسالة {$i}",
+            ]);
+            StorefrontAiMessage::create([
+                'conversation_id' => $conv->id,
+                'tenant_id' => $tenantA->id,
+                'role' => 'assistant',
+                'content' => "رد {$i}",
+            ]);
+        }
+
+        // محادثة واحدة لمتجر B فيها 4 رسائل (2 عميل + 2 رد)
+        $convB = StorefrontAiConversation::create([
+            'tenant_id' => $tenantB->id,
+            'visitor_token' => 'v_b_1',
+            'persona_name' => 'زينب',
+            'dialect' => 'eg',
+            'currency' => 'EGP',
+            'message_count' => 2,
+            'last_message_at' => now(),
+        ]);
+        for ($m = 1; $m <= 2; $m++) {
+            StorefrontAiMessage::create([
+                'conversation_id' => $convB->id,
+                'tenant_id' => $tenantB->id,
+                'role' => 'user',
+                'content' => "سؤال {$m}",
+            ]);
+            StorefrontAiMessage::create([
+                'conversation_id' => $convB->id,
+                'tenant_id' => $tenantB->id,
+                'role' => 'assistant',
+                'content' => "جواب {$m}",
+            ]);
+        }
+
+        $host = parse_url((string) config('app.url', 'http://app.ordersaif.test'), PHP_URL_HOST) ?: 'app.ordersaif.test';
+        $host = str_starts_with($host, 'app.') ? $host : "app.{$host}";
+
+        $res = $this->actingAs($admin)
+            ->get("http://{$host}/sales-chat");
+
+        $res->assertOk();
+        $res->assertInertia(fn ($page) => $page
+            ->component('SuperAdmin/SalesChat/Index')
+            ->has('conversations.data', 20)
+            ->where('conversations.total', 23)
+            ->where('conversations.last_page', 2)
+            ->has('storeBreakdown', 2)
+            ->where('storeBreakdown.0.tenant_id', $tenantA->id)
+            ->where('storeBreakdown.0.chats_count', 22)
+            ->where('storeBreakdown.0.total_messages', 44)
+            ->where('storeBreakdown.0.customer_messages', 22)
+            ->where('storeBreakdown.1.tenant_id', $tenantB->id)
+            ->where('storeBreakdown.1.chats_count', 1)
+            ->where('storeBreakdown.1.total_messages', 4)
+        );
+
+        // فلترة حسب متجر B فقط
+        $filtered = $this->actingAs($admin)
+            ->get("http://{$host}/sales-chat?tenant_id={$tenantB->id}");
+
+        $filtered->assertOk();
+        $filtered->assertInertia(fn ($page) => $page
+            ->has('conversations.data', 1)
+            ->where('conversations.total', 1)
+            ->where('conversations.data.0.tenant_id', $tenantB->id)
+            ->where('conversations.data.0.total_messages_count', 4)
+        );
+    }
+
+    public function test_get_product_images_supports_comma_separated_codes_with_word_boundary(): void
+    {
+        $tenant = $this->makeTenant('multi-code-img-store', 'EGP', 'EG');
+        $cat = Category::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'name' => 'طرح',
+            'name_ar' => 'طرح',
+        ]);
+        $product = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $tenant->id,
+            'category_id' => $cat->id,
+            'name' => 'طباقية كابتشوه 3*1',
+            'price' => 200,
+            'price_after' => 200,
+            'stock' => 50,
+            'image_url' => 'https://example.com/main.webp',
+        ]);
+
+        foreach (['كود 6', 'كود 7', 'كود 70', 'كود 91', 'كود 97'] as $label) {
+            $num = trim(str_replace('كود ', '', $label));
+            ProductImage::create([
+                'product_id' => $product->id,
+                'image_path' => "https://example.com/code-{$num}.webp",
+                'variant_label' => $label,
+            ]);
+        }
+
+        $executor = new StorefrontSalesToolExecutor();
+
+        $res = $executor->execute($tenant, 'get_product_images', [
+            'product_id' => $product->id,
+            'variant_query' => '97, 6, 91, 7',
+        ]);
+
+        $this->assertTrue($res['result']['ok']);
+        $this->assertTrue($res['result']['exact_variant_match']);
+        $labels = array_column($res['ui']['images'], 'label');
+        $this->assertSame(['كود 97', 'كود 6', 'كود 91', 'كود 7'], $labels);
+        $this->assertNotContains('كود 70', $labels);
     }
 }

@@ -68,7 +68,7 @@ class StorefrontSalesToolExecutor
                     'type' => 'object',
                     'properties' => [
                         'product_id' => ['type' => 'integer', 'description' => 'رقم المنتج'],
-                        'variant_query' => ['type' => 'string', 'description' => 'اختياري: رقم الكود أو اللون المطلوب مثل كود 21 أو نبيتي'],
+                        'variant_query' => ['type' => 'string', 'description' => 'اختياري: رقم الكود أو اللون المطلوب مثل كود 21 أو نبيتي، ويمكن إرسال أكثر من كود مفصولين بفاصلة مثل: 97, 6, 91, 7'],
                     ],
                     'required' => ['product_id'],
                 ],
@@ -782,21 +782,62 @@ class StorefrontSalesToolExecutor
         $matchedImages = $allImages;
         $exactMatch = false;
 
+        $sliceLimit = 6;
         if ($variantQuery !== '') {
-            $needle = mb_strtolower($variantQuery);
-            $filtered = array_values(array_filter($allImages, function ($img) use ($needle) {
-                $label = mb_strtolower((string) ($img['label'] ?? ''));
+            $rawParts = preg_split('/\s*(?:,|،|\+|\||\/|\sو\s)\s*/u', $variantQuery) ?: [];
+            $tokens = [];
+            foreach ($rawParts as $part) {
+                $cleanPart = trim($part);
+                if ($cleanPart === '') {
+                    continue;
+                }
+                $tokens[] = mb_strtolower($cleanPart);
+            }
 
-                return $label !== '' && str_contains($label, $needle);
-            }));
+            $filtered = [];
+            $seenUrls = [];
+            foreach ($tokens as $token) {
+                // استخراج الرقم لو الصيغة مثل "كود 97" أو "code 7" أو رقم صريح
+                $numMatch = null;
+                if (preg_match('/^(?:كود|code)?\s*(\d+)$/iu', $token, $m)) {
+                    $numMatch = $m[1];
+                }
+
+                foreach ($allImages as $img) {
+                    $url = (string) ($img['url'] ?? '');
+                    if ($url === '' || isset($seenUrls[$url])) {
+                        continue;
+                    }
+                    $label = mb_strtolower(trim((string) ($img['label'] ?? '')));
+                    if ($label === '') {
+                        continue;
+                    }
+
+                    $matched = false;
+                    if ($numMatch !== null) {
+                        // مطابقة رقم الكود بحدود واضحة حتى لا يطابق "7" مع "97" أو "70"
+                        $matched = (bool) preg_match('/(?:^|[^\d])' . preg_quote($numMatch, '/') . '(?:$|[^\d])/u', $label);
+                    } else {
+                        $matched = ($label === $token) || str_contains($label, $token);
+                    }
+
+                    if ($matched) {
+                        $seenUrls[$url] = true;
+                        $filtered[] = $img;
+                    }
+                }
+            }
 
             if (!empty($filtered)) {
                 $matchedImages = $filtered;
                 $exactMatch = true;
+                if (count($tokens) > 1) {
+                    $sliceLimit = 8;
+                }
             }
         }
 
-        $sendImages = array_slice($matchedImages, 0, 6);
+        $sendImages = array_slice($matchedImages, 0, $sliceLimit);
         $productUrl = "/shop/product.html?id={$product->id}";
 
         return [

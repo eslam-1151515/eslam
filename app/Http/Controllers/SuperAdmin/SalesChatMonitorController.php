@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Setting;
 use App\Models\StorefrontAiConversation;
 use App\Models\StorefrontAiMessage;
+use App\Models\Tenant;
 use App\Services\Ai\VertexAiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -15,6 +16,9 @@ class SalesChatMonitorController extends Controller
 {
     public function index(Request $request)
     {
+        $selectedTenantId = $request->integer('tenant_id') ?: null;
+        $search = trim((string) $request->query('search', ''));
+
         $globalSettings = [
             'global_enabled' => (string) Setting::getGlobal('sales_chat_global_enabled', '1') !== '0',
             'limit_per_minute' => (int) Setting::getGlobal('sales_chat_limit_per_minute', 6),
@@ -33,14 +37,69 @@ class SalesChatMonitorController extends Controller
                 ->value('total'),
         ];
 
-        $conversations = StorefrontAiConversation::with('tenant:id,name,slug,base_currency')
+        $tenantRows = StorefrontAiConversation::query()
             ->where('message_count', '>', 0)
+            ->selectRaw('tenant_id, COUNT(*) as chats_count, SUM(message_count) as customer_messages_count, SUM(CASE WHEN order_id IS NOT NULL THEN 1 ELSE 0 END) as orders_closed, MAX(last_message_at) as last_message_at')
+            ->groupBy('tenant_id')
+            ->get();
+
+        $msgCountsByTenant = StorefrontAiMessage::query()
+            ->whereIn('conversation_id', StorefrontAiConversation::query()->where('message_count', '>', 0)->select('id'))
+            ->selectRaw('tenant_id, COUNT(*) as total_messages')
+            ->groupBy('tenant_id')
+            ->pluck('total_messages', 'tenant_id');
+
+        $tenants = Tenant::query()
+            ->whereIn('id', $tenantRows->pluck('tenant_id')->filter()->unique()->all())
+            ->get(['id', 'name', 'slug', 'base_currency'])
+            ->keyBy('id');
+
+        $storeBreakdown = $tenantRows
+            ->map(function ($row) use ($tenants, $msgCountsByTenant) {
+                $tenant = $tenants->get($row->tenant_id);
+                $chatsCount = (int) $row->chats_count;
+                $totalMessages = (int) ($msgCountsByTenant[$row->tenant_id] ?? 0);
+                $customerMessages = (int) $row->customer_messages_count;
+                $lastMsg = $row->last_message_at ? \Illuminate\Support\Carbon::parse($row->last_message_at)->format('Y-m-d H:i') : null;
+
+                return [
+                    'tenant_id' => (int) $row->tenant_id,
+                    'tenant_name' => $tenant?->name ?? ('متجر #' . $row->tenant_id),
+                    'tenant_slug' => $tenant?->slug ?? '-',
+                    'base_currency' => $tenant?->base_currency ?? 'EGP',
+                    'chats_count' => $chatsCount,
+                    'total_messages' => $totalMessages,
+                    'customer_messages' => $customerMessages,
+                    'avg_messages_per_chat' => $chatsCount > 0 ? round($totalMessages / $chatsCount, 1) : 0,
+                    'orders_closed' => (int) $row->orders_closed,
+                    'last_message_at' => $lastMsg,
+                ];
+            })
+            ->sortBy([
+                ['chats_count', 'desc'],
+                ['total_messages', 'desc'],
+            ])
+            ->values();
+
+        $conversations = StorefrontAiConversation::with('tenant:id,name,slug,base_currency')
+            ->withCount('messages')
+            ->where('message_count', '>', 0)
+            ->when($selectedTenantId, fn ($q) => $q->where('tenant_id', $selectedTenantId))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('customer_name', 'like', "%{$search}%")
+                        ->orWhere('customer_phone', 'like', "%{$search}%")
+                        ->orWhere('ip_address', 'like', "%{$search}%")
+                        ->orWhere('order_reference', 'like', "%{$search}%");
+                });
+            })
             ->orderByDesc('last_message_at')
             ->orderByDesc('id')
-            ->limit(60)
-            ->get()
-            ->map(fn (StorefrontAiConversation $c) => [
+            ->paginate(20)
+            ->withQueryString()
+            ->through(fn (StorefrontAiConversation $c) => [
                 'id' => $c->id,
+                'tenant_id' => $c->tenant_id,
                 'tenant_name' => $c->tenant?->name ?? '-',
                 'tenant_slug' => $c->tenant?->slug ?? '-',
                 'persona_name' => $c->persona_name,
@@ -50,7 +109,8 @@ class SalesChatMonitorController extends Controller
                 'customer_phone' => $c->customer_phone,
                 'order_reference' => $c->order_reference,
                 'ip_address' => $c->ip_address,
-                'message_count' => $c->message_count,
+                'message_count' => (int) $c->message_count,
+                'total_messages_count' => (int) ($c->messages_count ?? ($c->message_count * 2)),
                 'last_message_at' => optional($c->last_message_at)->format('Y-m-d H:i'),
                 'created_at' => optional($c->created_at)->format('Y-m-d H:i'),
             ]);
@@ -58,6 +118,11 @@ class SalesChatMonitorController extends Controller
         return Inertia::render('SuperAdmin/SalesChat/Index', [
             'settings' => $globalSettings,
             'stats' => $stats,
+            'storeBreakdown' => $storeBreakdown,
+            'filters' => [
+                'tenant_id' => $selectedTenantId,
+                'search' => $search,
+            ],
             'conversations' => $conversations,
             'aiHealth' => Cache::get(VertexAiService::FATAL_ERROR_CACHE_KEY),
         ]);

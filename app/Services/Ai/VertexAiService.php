@@ -256,7 +256,7 @@ class VertexAiService
             }
         }
 
-        $systemInstruction = 'أنت مفرّغ صوتي دقيق. فرّغ الرسالة الصوتية دي لنص دقيق بنفس اللغة واللهجة (عامية مصرية أو عربي أو إنجليزي) بدون أي إضافات أو شرح أو علامات اقتباس. لو الصوت فاضي أو غير مفهوم تماماً رجّع نص فارغ.';
+        $systemInstruction = 'أنت مفرّغ صوتي عربي دقيق لمتجر إلكتروني. فرّغ الرسالة الصوتية دي لنص عربي دقيق بنفس اللهجة (عامية مصرية أو سعودية أو فصحى) بدون أي إضافات أو شرح أو علامات اقتباس. لا تحوّل الكلمات العربية العامية (مثل: شيفون، طرحة، كود، ألوان) إلى إنجليزي أبداً. لو الصوت فاضي أو غير مفهوم تماماً رجّع نص فارغ.';
 
         $contents = [
             [
@@ -365,7 +365,7 @@ class VertexAiService
                             'encoding' => $encoding,
                             'sampleRateHertz' => $sampleRate,
                             'languageCode' => 'ar-EG',
-                            'alternativeLanguageCodes' => ['ar-SA', 'en-US'],
+                            'alternativeLanguageCodes' => ['ar-SA'],
                             'enableAutomaticPunctuation' => true,
                         ],
                         'audio' => [
