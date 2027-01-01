@@ -148,7 +148,7 @@ class StorefrontSalesToolExecutor
                         'governorate' => ['type' => 'string'],
                         'payment_method' => ['type' => 'string', 'enum' => ['cod', 'kashier'], 'description' => 'افتراضي cod (الدفع عند الاستلام)'],
                         'coupon_code' => ['type' => 'string'],
-                        'notes' => ['type' => 'string'],
+                        'notes' => ['type' => 'string', 'description' => 'ملاحظات التوصيل فقط (مثل الدور أو علامة مميزة). ممنوع كتابة أي أسعار أو عروض أو خصومات غير رسمية هنا.'],
                         'shipping_confirmed_by_customer' => ['type' => 'boolean', 'description' => 'يجب أن يكون true فقط بعد موافقة العميلة الصريحة على سعر الشحن والإجمالي'],
                         'items' => [
                             'type' => 'array',
@@ -1344,6 +1344,9 @@ class StorefrontSalesToolExecutor
 
         $notesPrefix = "[طلب عبر الشات الذكي - {$personaName}]";
         $customNotes = trim((string) ($args['notes'] ?? ''));
+        if ($customNotes !== '' && preg_match('/(?:عرض|خصم|إجمالي|الاجمالي|اجمالي|شامل الشحن|بدل|بـ\s*\d+|سعر القطعة)/u', $customNotes)) {
+            $customNotes = '';
+        }
         $finalNotes = $customNotes !== '' ? "{$notesPrefix}\n{$customNotes}" : $notesPrefix;
 
         $order = DB::transaction(function () use (
